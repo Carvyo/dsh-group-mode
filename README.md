@@ -1,5 +1,7 @@
 ﻿# DSH 小组模式
 
+[English](README.en.md)
+
 DSH 小组模式（`dsh-group-mode`）是一个 DeepSeek Harness（DSH）多智能体协作插件。你可以在工作区里建一个频道，把需求派给组长或指定成员，跟踪任务和交接，最后在频道收取报告和成果文件。每位成员有独立的 DSH 会话，可分别选择模型、推理等级和工作区权限。
 
 ## 新建小组
@@ -25,9 +27,11 @@ DSH 小组模式（`dsh-group-mode`）是一个 DeepSeek Harness（DSH）多智�
 
 ## 安装与兼容
 
-当前为预览版本。原本地测试包 0.3.3-rc.6 已在 DSH Web 0.2.2-rc.5 验证安装、升级及重启恢复，Windows 桌面端的「添加工作区」选目录也已由用户确认可用。公开包名为 `dsh-group-mode`，公开包的安装与旧包迁移说明随首个公开发行版提供。
+当前为预览版。首发安装包已在 DSH Web `0.2.2-rc.5` 验证全新安装。
 
-如果你已拿到本地测试 `.tgz`，可在 DSH「插件 → 添加插件 → 安装第三方插件」中填写它的本机绝对路径，安装完成后重启 DSH。
+1. 打开 [GitHub 首发预览](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.6)，从 Assets 下载 `dsh-group-mode-0.3.3-rc.6.tgz`。
+2. 在 DSH 打开「插件 → 添加插件 → 安装第三方插件」。将下载文件的本机绝对路径填入「包名或地址」，安装完成后重启 DSH。
+3. 在左栏点「新建会话 → 新建小组」。
 
 ## 数据与权限
 

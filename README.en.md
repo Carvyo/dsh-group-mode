@@ -1,0 +1,46 @@
+﻿# DSH Group Mode
+
+[简体中文](README.md)
+
+DSH Group Mode (`dsh-group-mode`) is a multi-agent collaboration plugin for DeepSeek Harness (DSH). Create a channel in a workspace, assign work to a channel lead or individual members, track subtasks and handoffs, and collect results and files in the channel. Each member has a separate DSH session with its own model, reasoning level, and workspace permissions.
+
+## Installation
+
+This is a preview release. A fresh installation of the release package was tested on DSH Web `0.2.2-rc.5`.
+
+1. Open the [first preview release](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.6) and download `dsh-group-mode-0.3.3-rc.6.tgz` from **Assets**.
+2. In DSH, open **Plugins → Add plugin → Install third-party plugin**. Enter the absolute path to the downloaded file in **Package name or address**. Restart DSH after installation.
+3. In the sidebar, open **New session** and choose the group option (**新建小组**).
+
+## Create a group
+
+1. Name the channel and select a workspace. To register a different folder, use the first option in the workspace menu (**＋ 添加工作区…**).
+2. Add members and choose a lead. You can use existing DSH roles or create members by choosing a name and model. Use the channel description to share project context, working rules, or the expected output format.
+3. Send a request in the channel. Press `Enter` to send, or `Shift+Enter` or `Ctrl+Enter` to insert a line break. Select a member's name to open their session, edit their profile, or change how they run tasks.
+
+## Assign and track work
+
+- **Assign one member.** Start a message with a mention, such as `@Reviewer Please check this document`. The channel lead handles requests without a mention.
+- **Split work among members.** Mention several members at the start of a message. They propose a division of work in order, then carry out the agreed plan in parallel or in sequence. Subtask results and files can pass to a designated member for a summary in the channel.
+- **Send to everyone.** Each current member gets a separate task. Use this when you want independent reviews of the same material.
+- **Track tasks and handoffs.** The channel timeline shows who received each assignment and what they were asked to do. Expand the task tree to see the original request, subtasks, timing, blockers, and handoffs. Open task history to review completed work. A link at the top of a member's session takes you back to the corresponding channel task.
+- **Answer questions and review discussions.** In the mode that asks for your input, answer directly in the task card. In automatic mode, members can proceed on their own or ask the lead to take over. The lead can also start a five-turn discussion between two members. Read the transcript in task details and the final response in the channel timeline.
+- **Share files.** Paste or upload attachments, or reference existing workspace files. Members can submit files they created during a task or point to files already in the workspace. Supported images appear as thumbnails that open at full size.
+
+### Try a shared task
+
+Create a group with members named **Docs**, **QA**, and **Lead**, then send this message.
+
+> @Docs @QA Please review the README in parallel. Docs, check whether the installation instructions are clear. QA, try the installation steps. Once both reviews are complete, have Lead post a summary of the issues and suggested fixes.
+
+## Data and permissions
+
+The plugin stores channel data under `.dsh-group/channels/`, attachments under `.dsh-group/attachments/`, and discussion transcripts under `.dsh-group/discussion-turns/` in the selected workspace. References to existing workspace files leave those files in place. DSH manages member sessions. When adding a member from an existing session, you can copy that session's history. Task context is sent to the member's configured model, and file access follows DSH permissions.
+
+## Feedback
+
+Open a [GitHub issue](https://github.com/Carvyo/dsh-group-mode/issues) with the DSH and plugin versions, the steps to reproduce the issue, and what happened.
+
+## License
+
+[MIT](LICENSE).

@@ -1,0 +1,11 @@
+node_modules/
+.dsh/
+.dsh-group/
+.channel-validation-runtime/
+.env
+.env.*
+.npmrc
+*.tgz
+*.log
+*.jsonl
+*.zstd

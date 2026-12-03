@@ -1,0 +1,37 @@
+- insert:
+    - id: group-mode
+      name: 'dsh-group-mode'
+    - id: preset-group-channel
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: group-channel
+        name: '频道记录'
+        description: '频道插件使用的会话，用于接收用户在频道界面的操作。'
+        order: 999
+        plugins: []
+    - id: preset-group-member
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: group-member
+        name: '频道临时成员'
+        description: '在新建小组时命名、单独选择模型的成员。可使用工作区文件工具。'
+        order: 998
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: 你在自己的会话里工作。使用当前身份中的频道名和成员名区分任务来源。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+- id: ui-sidebar-browser
+  disabled: false

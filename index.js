@@ -1,0 +1,3137 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { realpath, readdir, stat } from 'node:fs/promises'
+import { basename, extname, join, relative } from 'node:path'
+import { Service } from '@deepseek-ai/cordis'
+import { installModelSelection } from '@deepseek-ai/dsh-agent'
+import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
+import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import {
+  ChannelStore, activeMembers, advanceTaskTrees, authorOf, channelUploads, continuousRulesVersion, fileReferences, inferResultFile, instructions, makeChannel, matchesChannelDraft,
+  message, mode, newSessionId, originalRequest, post, registerTreePlan, resultFileReferences, rosterName, sameFiles,
+  structuralTask, task, text, treeTask, validChannelId, validateResultFiles,
+} from './channel.js'
+
+const noticeKind = 'group-channel-task'
+const receiptKind = 'group-channel-receipt'
+const contextKind = 'group-channel-context'
+const cancellationKind = 'group-channel-cancellation'
+const leaderNoticeKind = 'group-channel-leader-notice'
+const wakeKind = 'group-channel-wake'
+const setupKind = 'group-channel-session-setup'
+const runtimeInputs = new Set(['runtime-context', 'model-selection', 'compaction-checkpoint', 'working-directory', 'user-approval', 'ptc-mode', 'skill-catalog', 'time-context', contextKind, wakeKind, setupKind, cancellationKind, leaderNoticeKind])
+const report = error => console.warn('[dsh-group-mode]', error.message ?? error)
+const stringArg = { type: 'string', required: true }
+
+function isChannelContext(source) {
+  return source?.kind === contextKind || source?.kind === 'user' && source.contextKind === contextKind
+}
+
+function isRuntimeInput(input) {
+  const source = input.source
+  if (isChannelContext(source) || runtimeInputs.has(source?.kind)) return true
+  // DSH emits directory rules and tool-loop reminders as user/message events,
+  // even when no user has sent a private message in this turn.
+  return (source?.kind === 'agent-instructions' && source.form === 'instructions' && Array.isArray(source.changes))
+    || (source?.kind === 'repeat-tool-reminder' && source.form === 'notice' && typeof source.summary === 'string')
+}
+
+function fileContext(channel, ...entries) {
+  const files = [...new Set(entries.flatMap(entry => entry?.files ?? []))]
+  return files.length ? { files, fileSessionId: channel.sessionId } : {}
+}
+
+function fileText(files) {
+  return files?.length ? `工作区文件引用：\n${files.join('\n')}` : ''
+}
+
+function handoffResults(channel, submission) {
+  return submission.handoff.inputs.map(input => {
+    const child = channel.tasks.find(row => row.id === input.taskId)
+    if (child?.internalResult?.id !== input.resultId) throw new Error('交接记录与子任务结论不匹配')
+    return { taskId: child.id, goal: child.goal, ...child.internalResult, ...fileContext(channel, child.internalResult) }
+  })
+}
+
+function handoffMessage(channel, submission, member) {
+  const request = originalRequest(channel, submission)
+  const results = handoffResults(channel, submission)
+  const files = fileContext(channel, request, ...results)
+  return visibleContext(submission.handoff.id, {
+    stage: 'handoff', channelId: channel.id, taskId: submission.id, requestId: submission.requestId,
+    memberId: member.id, sessionId: member.sessionId, ...files,
+  }, [
+    `频道「${channel.name}」· 内部交接：${submission.goal}`,
+    request?.text && `原始需求：${request.text}`,
+    ...results.map(result => `${result.author.name} · ${result.goal}\n${result.text}\n${fileText(result.files)}`),
+    fileText(request?.files),
+    '本条为内部交接。收到单独的正式汇报任务后再发布频道结果。',
+  ])
+}
+
+function pendingHandoffs(channel, memberId) {
+  return channel.tasks.filter(row => row.kind === 'submission' && row.status !== 'cancelled'
+    && row.recipientId === memberId && row.handoff?.status === 'pending')
+}
+
+function needsContext(channel, row, memberId) {
+  return row.memberId === memberId && row.contextId && !row.contextDeliveredTo?.[memberId]
+    && (!row.treeRootId || row.status !== 'cancelled'
+      && row.dependsOn.every(id => channel.tasks.some(task => task.id === id && task.status === 'done')))
+}
+
+function hasCancelledAncestor(channel, row) {
+  let ancestor = row
+  while (ancestor.parentId) {
+    ancestor = channel.tasks.find(task => task.id === ancestor.parentId)
+    if (!ancestor || ancestor.status === 'cancelled') return true
+  }
+  return false
+}
+
+// rc.5 只将 kind=user 的用户表面事件呈现为直接可见的正文。
+// 独立来源标记保留频道归因，避免把这类事件当成真实私聊输入。
+function visibleContext(id, source, sections) {
+  return freezeMessage({
+    role: 'user', id, source: { ...source, kind: 'user', contextKind },
+    content: [{ type: 'text', text: sections.filter(Boolean).join('\n\n') }],
+  })
+}
+const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }
+
+function presetOf(agentPresets, agent) {
+  return agentPresets.presetForSession(agent.session) ?? agent.session.header.agentPreset
+}
+
+function reference(cwd, channel, row, member) {
+  return { ...receiptFields(channel, row, member), cwd, anchorId: channel.sessionId, noticeId: row.noticeId,
+    preset: member.preset ?? 'group-member', rulesVersion: channel.rulesVersion, planningStage: row.planningStage }
+}
+
+function noticeBody(taskId) {
+  return `有一项频道任务。请用 channel_read({"task_id":"${taskId}"}) 领取。其他频道工具也必须传入同一个 task_id。`
+}
+
+function matchesNotice(input, ref) {
+  const source = input.source
+  if (ref.leaderNoticeId) {
+    return input.id === ref.noticeId && input.role === 'user' && source?.kind === leaderNoticeKind
+      && source.type === 'blocked' && source.channelId === ref.channelId && source.taskId === ref.taskId
+      && source.memberId === ref.memberId && source.blockingNotificationId === ref.leaderNoticeId
+      && input.content?.length === 1 && input.content[0].type === 'text'
+  }
+  if (input.id !== ref.noticeId || input.role !== 'user' || source?.kind !== noticeKind || source.form !== 'notice'
+    || source.channelId !== ref.channelId || source.taskId !== ref.taskId || input.content?.length !== 1 || input.content[0].type !== 'text') return false
+  if (source.memberId === undefined && source.sessionId === undefined) {
+    return ref.rulesVersion !== continuousRulesVersion
+      && input.content[0].text === `有一项频道任务。请调用 channel_read 领取。任务标识 ${ref.taskId}`
+  }
+  if (source.memberId !== ref.memberId || source.sessionId !== ref.sessionId || input.content[0].text !== noticeBody(ref.taskId)) return false
+  if (ref.rulesVersion !== continuousRulesVersion) return true
+  return source.sourceId === ref.sourceId && source.requestId === ref.requestId && source.discussionId === ref.discussionId
+    && source.discussionTurn === ref.discussionTurn && source.assignedBy?.kind === ref.assignedBy.kind
+    && source.assignedBy?.id === ref.assignedBy.id && source.assignedBy?.name === ref.assignedBy.name
+}
+
+function pendingInputs(agent) {
+  return [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
+}
+
+function hasSystemHead(session) {
+  const head = session.surface.nodes[0]
+  return head !== undefined && session.eventAt(head)?.type === 'system/message'
+}
+
+function isSetupInput(input, sessionId) {
+  return input.source.kind === setupKind && input.source.sessionId === sessionId && input.content.length === 0
+}
+
+// followup starts the driver. The insertion listener removes the empty wake
+// synchronously, leaving each actual input at its original queue position.
+function wake(agent) {
+  const input = createUserMessage({ source: { kind: wakeKind }, content: [] })
+  try { agent.followup(input) } finally { agent.inbox.remove(input.id) }
+}
+
+function newTurn(agent, turn, start, mixed = false) {
+  return { agent, turn, start, mixed, claims: new Map(), calls: new Map() }
+}
+
+// Reconstruct each notice's fate from the two durable inbox lists. rc.5 logs
+// claim removals before user/message, including when pre-step rejects the turn.
+function deliveryHistory(session) {
+  const inbox = { 'next-turn': [], 'next-step': [] }
+  const notices = new Map(), leaderNotices = new Map(), loggedLeaderNotices = new Set(), receipts = []
+  let turn = null
+  for (const event of session.snapshotEvents()) {
+    const { data } = event
+    const own = event.seq >= session.inheritedEventCount
+    if (event.type === 'turn/start') turn = own ? data.turn : null
+    else if (event.type === 'turn/end') {
+      turn = null
+    }
+    else if (event.type === 'agent/inbox/spliced') {
+      const removed = inbox[data.target].splice(data.start, data.removedCount ?? 0, ...data.inserted)
+      if (!own) continue
+      for (const input of removed) {
+        if (input.source.kind === noticeKind) notices.set(input.id, { input, turn, status: data.outcome === 'canceled' ? 'discarded' : 'claimed', logged: false })
+        if (input.source.kind === leaderNoticeKind && !loggedLeaderNotices.has(input.id)) {
+          leaderNotices.set(input.id, { input, turn, status: data.outcome === 'canceled' ? 'discarded' : 'claimed', logged: false })
+        }
+      }
+      for (const input of data.inserted) if (input.source.kind === noticeKind) notices.set(input.id, { input, status: 'pending', logged: false })
+      else if (input.source.kind === leaderNoticeKind && !loggedLeaderNotices.has(input.id)) {
+        leaderNotices.set(input.id, { input, status: 'pending', logged: false })
+      }
+    } else if (own && event.type === 'user/message') {
+      if (data.source.kind === noticeKind) notices.set(data.id, { input: data, turn, status: 'claimed', logged: true })
+      else if (data.source.kind === leaderNoticeKind) {
+        loggedLeaderNotices.add(data.id)
+        leaderNotices.set(data.id, { input: data, turn, status: 'claimed', logged: true })
+      }
+      else if (data.source.kind === receiptKind && ['receipt', 'notice'].includes(data.source.form)) receipts.push({ input: data, turn })
+    }
+  }
+  return { notices, leaderNotices, receipts }
+}
+
+function receiptFields(channel, row, member) {
+  const fields = {
+    channelId: channel.id, channelName: channel.name, taskId: row.id, sourceId: row.sourceId, requestId: row.requestId,
+    memberId: member.id, memberName: member.name, sessionId: member.sessionId, assignedBy: row.assignedBy,
+  }
+  if (row.discussionId) Object.assign(fields, { discussionId: row.discussionId, discussionTurn: row.discussionTurn })
+  return fields
+}
+
+function receiptMessage(receipt) {
+  const { channelId, channelName, taskId, sourceId, requestId, memberId, memberName, sessionId, assignedBy, noticeId, turn } = receipt
+  const source = { kind: receiptKind, form: 'receipt', channelId, channelName, taskId, sourceId, requestId, memberId, memberName, sessionId, assignedBy, noticeId, turn }
+  if (receipt.rulesVersion === continuousRulesVersion) {
+    Object.assign(source, { form: 'notice', summary: `${assignedBy.name} 交办给 ${memberName}`.slice(0, 120) })
+    if (receipt.discussionId) Object.assign(source, { discussionId: receipt.discussionId, discussionTurn: receipt.discussionTurn })
+  }
+  const input = {
+    source,
+    content: [{ type: 'text', text: receipt.rulesVersion === continuousRulesVersion
+      ? `频道「${channelName}」任务执行记录：${assignedBy.name} → ${memberName} · 第 ${turn} 次。`
+      : [`频道「${channelName}」：${assignedBy.name} 将任务交给 ${memberName}。\n${receipt.instruction}`,
+        fileText(receipt.request?.files)].filter(Boolean).join('\n\n') }],
+  }
+  return receipt.receiptId ? freezeMessage({ ...input, role: 'user', id: receipt.receiptId }) : createUserMessage(input)
+}
+
+function receiptFor(channel, row, member, noticeId, turn) {
+  const receipt = { ...receiptFields(channel, row, member), noticeId, turn, instruction: row.instruction,
+    request: row.discussionId ? null : channel.messages.find(m => m.id === row.requestId) ?? null }
+  if (channel.rulesVersion === continuousRulesVersion) receipt.rulesVersion = continuousRulesVersion
+  receipt.startedAt = row.at
+  return receipt
+}
+
+function taskContextMessage(channel, row, member) {
+  const handoff = row.handoffs?.at(-1)
+  const request = row.discussionId ? undefined : originalRequest(channel, row)
+  const fileFields = fileContext(channel, request, channel.messages.find(entry => entry.id === row.sourceId))
+  const sections = [`频道「${channel.name}」交办给 ${member.name}`]
+  if (request?.text && request.text !== row.instruction) sections.push(`原始需求：${request.text}`)
+  sections.push(`任务：${row.instruction}`)
+  sections.push(fileText(fileFields.files))
+  if (handoff) {
+    sections.push(`移交原因：${handoff.reason}`)
+    if (handoff.closedQuestionId) sections.push('此前的未答问题已关闭，请自行判断是否需要重新提问。')
+    if (handoff.progress?.length) sections.push(`此前已提交进展：\n${handoff.progress.map(item => `- ${item.text}`).join('\n')}`)
+  }
+  if (row.kind === 'report') {
+    const collected = channel.tasks.find(task => task.id === row.submissionId)
+    if (collected?.recipientId !== member.id) {
+      for (const result of handoffResults(channel, collected)) {
+        sections.push(`${result.author.name} · ${result.goal}\n${result.text}\n${fileText(result.files)}`)
+      }
+    }
+  }
+  const source = {
+    stage: 'assignment', summary: `${row.assignedBy.name} 交办给 ${member.name}`.slice(0, 120),
+    channelId: channel.id, channelName: channel.name, taskId: row.id, sourceId: row.sourceId,
+    requestId: row.requestId, memberId: member.id, memberName: member.name, sessionId: member.sessionId,
+    assignedBy: row.assignedBy, rulesRevision: channel.rulesRevision ?? 1, ...fileFields,
+  }
+  if (handoff) source.handoff = true
+  return visibleContext(row.contextId, source, sections)
+}
+
+function memberEntryId(entry, memberId) {
+  return 'group-entry-' + entry.id + '-' + memberId
+}
+
+function queueMemberEntry(channel, row, entry, memberId, stage) {
+  if (!memberId || !channel.members.some(member => member.id === memberId && !member.removedAt)) return false
+  const id = memberEntryId(entry, memberId)
+  const journal = channel.pendingMemberMessages ??= []
+  if (journal.some(item => item.id === id)) return false
+  journal.push({ id, taskId: row.id, memberId, messageId: entry.id, stage })
+  return true
+}
+
+function queueTaskMessage(channel, row, entry, stage = entry.kind) {
+  if (channel.rulesVersion !== continuousRulesVersion) {
+    if (stage === 'result' || stage === 'question') queueMemberEntry(channel, row, entry, row.memberId, stage)
+    return
+  }
+  const parent = channel.tasks.find(task => task.id === row.parentId)
+  const discussion = channel.discussions.find(item => item.id === row.replyDiscussionId)
+  const members = new Set([row.memberId, parent?.kind === 'submission' ? null : parent?.memberId])
+  if (row.planningStage === 'speech') {
+    for (const participantId of parent?.participantIds ?? []) members.add(participantId)
+  }
+  if (stage === 'result' && discussion) {
+    for (const participant of discussion.participants) members.add(participant.id)
+  }
+  for (const memberId of members) queueMemberEntry(channel, row, entry, memberId, stage)
+}
+
+function taskEntryContext(channel, item, member) {
+  const row = channel.tasks.find(task => task.id === item.taskId)
+  const entry = item.stage === 'internal-result' ? row.internalResult : channel.messages.find(message => message.id === item.messageId)
+  const label = { question: '提问', answer: '答复', result: '公开结果', 'internal-result': '内部结果' }[item.stage]
+  const authoredHere = entry.author.kind === 'member' && entry.author.id === member.id
+  const files = fileContext(channel, entry)
+  return visibleContext(item.id, {
+    ...receiptFields(channel, row, member), ...files, stage: item.stage,
+    messageId: entry.id, author: entry.author,
+  }, [
+    `频道「${channel.name}」· ${entry.author.name} · ${authoredHere ? '本会话提交的' : ''}${label}`,
+    entry.text,
+    entry.options?.length && entry.options.map(option => `- ${option}`).join('\n'),
+    fileText(files.files),
+  ])
+}
+
+function channelRulesMessage(channel, revision) {
+  return freezeMessage({
+    role: 'user',
+    id: `group-rules-${channel.id}-${revision}`,
+    source: { kind: contextKind, form: 'notice', summary: `${channel.name} · 频道规则修订 ${revision}`, channelId: channel.id, rulesRevision: revision },
+    content: [{ type: 'text', text: `频道「${channel.name}」规则修订 ${revision}：\n${channel.instructions || '（无额外说明）'}` }],
+  })
+}
+
+function forkHistoryMessage(channel, entry, id) {
+  const files = fileContext(channel, entry)
+  const input = {
+    source: { kind: contextKind, form: 'notice', summary: `${channel.name} · ${entry.author.name}`, ...files },
+    content: [{ type: 'text', text: [entry.text, fileText(files.files)].filter(Boolean).join('\n\n') }],
+  }
+  return id ? freezeMessage({ ...input, role: 'user', id }) : createUserMessage(input)
+}
+
+function cancellationNoticeMessage(channel, notice) {
+  const row = channel.tasks.find(item => item.id === notice.taskId)
+  const taskMember = channel.members.find(item => item.id === notice.memberId)
+  const text = [
+    `频道「${channel.name}」任务状态通知：用户取消了交办给 ${taskMember?.name ?? '成员'} 的任务。`,
+    `原交办：${notice.instruction}`,
+    `原始需求 ID：${notice.requestId}`,
+    notice.reason ? `用户给出的原因：${notice.reason}` : null,
+    row?.handoffs?.length ? `最近移交原因：${row.handoffs.at(-1).reason}` : null,
+    '这是一条取消通知，不是新任务，无需领取。除非用户明确要求恢复，否则不得恢复任务或据此新建任务。',
+  ].filter(Boolean).join('\n\n')
+  return freezeMessage({
+    role: 'user', id: notice.id,
+    source: {
+      kind: leaderNoticeKind, form: 'notice', summary: `用户取消任务 · ${notice.instruction.slice(0, 80)}`.slice(0, 120),
+      channelId: channel.id, channelName: channel.name, taskId: notice.taskId,
+      sourceId: notice.sourceId, requestId: notice.requestId, memberId: notice.memberId,
+      cancellationId: notice.cancellationId,
+    },
+    content: [{ type: 'text', text }],
+  })
+}
+
+function blockedTaskMessage(channel, notice) {
+  const row = channel.tasks.find(item => item.id === notice.taskId)
+  const blockedBy = (notice.blockingItems ?? []).map(item =>
+    `- ${item.taskId} · ${item.memberName ?? item.memberId} · ${item.status}: ${item.instruction}${item.reason ? `（${item.reason}）` : ''}`)
+  const text = [
+    `任务受阻，需要你决定下一步。`,
+    `任务 ID：${notice.taskId}`,
+    `原交办：${notice.instruction}`,
+    `阻塞原因：${notice.reason}`,
+    blockedBy.length ? `未完成的子任务：\n${blockedBy.join('\n')}` : null,
+    `这项任务仍属于 ${notice.memberName}。先调用 channel_read 查看受阻任务；如需转交，请调用 channel_transfer 并说明接手成员和原因。不得因等待时间自行创建重复任务。`,
+  ].filter(Boolean).join('\n\n')
+  return freezeMessage({
+    role: 'user', id: notice.id,
+    source: {
+      kind: leaderNoticeKind, form: 'notice', summary: `任务受阻 · ${notice.memberName}`.slice(0, 120),
+      channelId: channel.id, channelName: channel.name, taskId: row?.id ?? notice.taskId,
+      sourceId: notice.sourceId, requestId: notice.requestId, memberId: channel.leaderId,
+      taskMemberId: notice.memberId,
+      type: 'blocked', blockingNotificationId: notice.id,
+    },
+    content: [{ type: 'text', text: `${text}\n\n请先用 channel_read 查看该 task_id。若决定移交，请调用 channel_transfer 并给出接手成员及原因；若需要协作，可用 channel_assign。` }],
+  })
+}
+
+function leaderNoticeMessage(channel, notice) {
+  return notice.type === 'blocked'
+    ? blockedTaskMessage(channel, notice)
+    : cancellationNoticeMessage(channel, notice)
+}
+
+function submittedProgress(channel, row, skippedQuestionId) {
+  const progress = []
+  for (const receipt of row.receipts ?? []) {
+    const actions = receipt.actions?.length ? receipt.actions : [{
+      tool: receipt.settledTool, resultId: receipt.resultId, questionId: receipt.questionId, assignmentId: receipt.assignmentId,
+    }]
+    for (const action of actions) {
+      const publishedId = action.resultId ?? action.questionId ?? action.assignmentId
+      if (skippedQuestionId && publishedId === skippedQuestionId) continue
+      const published = channel.messages.find(item => item.id === publishedId)
+      if (published) progress.push({ tool: action.tool ?? receipt.settledTool, text: published.text, at: published.at })
+    }
+  }
+  return progress.slice(-20)
+}
+
+function publicAttribution(receipt) {
+  const { taskId, memberId, sessionId, noticeId, receiptId, turn } = receipt
+  return { taskId, memberId, sessionId, noticeId, receiptId, turn }
+}
+
+function fillReferences(record, fields) {
+  let changed = false
+  for (const [key, value] of Object.entries(fields)) {
+    if (record[key] === value) continue
+    if (record[key] !== undefined) throw new Error(`频道交付记录的 ${key} 不匹配`)
+    record[key] = value
+    changed = true
+  }
+  return changed
+}
+
+function syncSubmission(channel, row, receipt, tagged) {
+  // An earlier question can survive in the public log after the same task
+  // has received another answer and settled under a different notice.
+  const tool = receipt.settledTool ?? (tagged && { result: 'channel_result', question: 'channel_ask', assignment: 'channel_assign' }[tagged.kind])
+    ?? (row.settledNotice === receipt.noticeId ? row.settledTool : undefined)
+  if (!tool) return false
+  const key = { channel_result: 'resultId', channel_ask: 'questionId', channel_assign: 'assignmentId' }[tool]
+  if (!key) throw new Error('未知的交付记录类型')
+  let id = tagged?.id ?? receipt[key] ?? (row.settledNotice === receipt.noticeId ? row[key] : undefined)
+  const references = { settledTool: tool }
+  if (tool === 'channel_assign') {
+    const children = channel.tasks.filter(t => t.parentId === row.id && (!id || t.sourceId === id))
+    if (children.length !== 1) return false
+    references.childTaskId = children[0].id
+    id = children[0].sourceId
+  }
+  const published = tagged ?? channel.messages.find(m => m.id === id)
+  if (!published) return false
+  if (published.author.kind !== 'member' || published.author.id !== receipt.memberId) throw new Error('公开消息作者与交付记录不符')
+  const changed = fillReferences(receipt, { ...references, [key]: published.id })
+  return fillReferences(published, publicAttribution(receipt)) || changed
+}
+
+// The channel row and the member log have independent durability boundaries.
+// Match by attempt, preserve the identified session message, and fill either gap.
+function syncReceipts(channel, row, member, session, history, reading) {
+  const fields = receiptFields(channel, row, member)
+  const logged = new Map()
+  let changed = false
+  for (const { input, turn } of history.receipts) {
+    const source = input.source
+    if (source.channelId !== channel.id || source.taskId !== row.id || source.memberId !== member.id) continue
+    if (source.sourceId !== row.sourceId || source.requestId !== row.requestId || (source.sessionId && source.sessionId !== member.sessionId)
+      || source.assignedBy?.kind !== row.assignedBy.kind || source.assignedBy.id !== row.assignedBy.id) throw new Error('成员会话中的交办来源冲突')
+    let noticeId = source.noticeId
+    if (!noticeId) {
+      // Earlier receipts omitted noticeId. Only infer it from a unique notice
+      // for this task in the very same turn of this member's own session log.
+      const candidates = [...history.notices.values()].filter(item => item.status === 'claimed' && item.turn === turn
+        && matchesNotice(item.input, { ...fields, noticeId: item.input.id, rulesVersion: channel.rulesVersion }))
+      if (candidates.length !== 1) continue
+      noticeId = candidates[0].input.id
+    }
+    const receiptTurn = source.turn ?? turn
+    if (!Number.isSafeInteger(receiptTurn)) continue
+    const previous = logged.get(noticeId)
+    if (previous && previous.id !== input.id) throw new Error('同一次领取有多条会话收据')
+    logged.set(noticeId, { id: input.id, turn: receiptTurn, source })
+    if (!row.receipts.some(receipt => receipt.noticeId === noticeId)) {
+      const receipt = receiptFor(channel, row, member, noticeId, receiptTurn)
+      receipt.channelName = source.channelName ?? channel.name
+      receipt.memberName = source.memberName ?? member.name
+      receipt.assignedBy = source.assignedBy
+      receipt.receiptId = input.id
+      const later = row.receipts.findIndex(item => item.turn > receiptTurn)
+      row.receipts.splice(later < 0 ? row.receipts.length : later, 0, receipt)
+      changed = true
+    }
+  }
+  if (reading && !row.receipts.some(r => r.noticeId === reading.noticeId)) {
+    row.receipts.push(receiptFor(channel, row, member, reading.noticeId, reading.turn))
+    changed = true
+  }
+  for (const receipt of row.receipts) {
+    if (!receipt.noticeId) continue
+    const evidence = logged.get(receipt.noticeId)
+    const notice = history.notices.get(receipt.noticeId)
+    const published = channel.messages.find(m => m.taskId === row.id && m.noticeId === receipt.noticeId)
+    const turn = receipt.turn ?? evidence?.turn ?? notice?.turn ?? published?.turn ?? (receipt.noticeId === reading?.noticeId ? reading?.turn : undefined)
+    if (!Number.isSafeInteger(turn)) continue
+    if ((evidence && evidence.turn !== turn)
+      || (notice && (!matchesNotice(notice.input, { ...fields, noticeId: receipt.noticeId, rulesVersion: channel.rulesVersion }) || (notice.status === 'claimed' && notice.turn !== turn)))
+      || (receipt.noticeId === reading?.noticeId && turn !== reading.turn)) throw new Error('频道收据与成员会话轮次冲突')
+    if (fillReferences(receipt, { turn, channelId: channel.id, taskId: row.id, sourceId: row.sourceId,
+      requestId: row.requestId, memberId: member.id, sessionId: member.sessionId })) changed = true
+    if (evidence && fillReferences(receipt, { receiptId: evidence.id })) changed = true
+    if (published?.receiptId && fillReferences(receipt, { receiptId: published.receiptId })) changed = true
+    if (receipt.assignedBy && (receipt.assignedBy.kind !== row.assignedBy.kind || receipt.assignedBy.id !== row.assignedBy.id)) throw new Error('频道收据的交办人不匹配')
+    const defaults = { channelName: evidence?.source.channelName ?? channel.name, memberName: evidence?.source.memberName ?? member.name,
+      assignedBy: evidence?.source.assignedBy ?? row.assignedBy, instruction: row.instruction }
+    for (const [key, value] of Object.entries(defaults)) {
+      if (receipt[key] === undefined) { receipt[key] = value; changed = true }
+    }
+    if (receipt.request === undefined) { receipt.request = receiptFor(channel, row, member, receipt.noticeId, turn).request; changed = true }
+    if (!evidence) {
+      const input = receiptMessage(receipt)
+      session.append('user/message', input, { surfaceOp: 'append' })
+      receipt.receiptId = input.id
+      logged.set(receipt.noticeId, { id: input.id, turn, source: input.source })
+      changed = true
+    }
+    if (channel.rulesVersion === continuousRulesVersion) {
+      const attempt = row.attempts.find(item => item.noticeId === receipt.noticeId)
+      if (attempt && fillReferences(attempt, { turn, receiptId: receipt.receiptId })) changed = true
+      if (attempt?.status === 'delivering') { attempt.status = 'processing'; changed = true }
+    } else if (syncSubmission(channel, row, receipt, published)) changed = true
+  }
+  return changed
+}
+
+function taskDetails(channel, row, member, receipt, { full = false } = {}) {
+  const previewText = value => full ? value : value.slice(0, 1200)
+  return {
+    channel: channel.name, channelId: channel.id, you: authorOf(member),
+    taskId: row.id, noticeId: receipt.noticeId, receiptId: receipt.receiptId, sessionId: member.sessionId, turn: receipt.turn,
+    sourceId: row.sourceId, requestId: row.requestId, parentId: row.parentId,
+    instruction: previewText(row.instruction), instructionTruncated: !full && row.instruction.length > 1200,
+    goal: previewText(row.goal ?? row.instruction),
+    assignedBy: row.assignedBy,
+    cancellation: row.cancellation ?? null, history: row.history ?? [],
+    pendingQuestionId: row.pendingQuestionId ?? (row.status === 'waiting' ? row.questionId : null),
+    status: row.status, waitingReason: row.error ?? null,
+    elapsedMs: Math.max(0, Date.now() - (row.at ?? receipt.startedAt ?? Date.now())),
+    canSummarize: !hasLiveChildren(channel, row) && !channel.discussions?.some(item => item.taskId === row.id && item.status === 'running'),
+    blockingItems: channel.tasks.filter(child => child.parentId === row.id && !closedStatuses.has(child.status))
+      .map(child => ({ taskId: child.id, memberId: child.memberId, status: child.status,
+        instruction: previewText(child.instruction), instructionTruncated: !full && child.instruction.length > 1200,
+        reason: child.error ?? null })),
+    rulesRevision: channel.rulesRevision ?? 1,
+  }
+}
+
+function readResult(channel, row, member, receipt, { full = false } = {}) {
+  const request = receipt.request
+  const source = channel.messages.find(message => message.id === row.sourceId)
+  const answers = row.answers.map(id => channel.messages.find(message => message.id === id)).filter(Boolean)
+  const questionId = row.pendingQuestionId ?? row.questionId
+  const excluded = new Set([row.requestId, row.sourceId, ...row.answers, row.questionId, questionId].filter(Boolean))
+  const preview = item => item ? {
+    id: item.id, author: item.author, at: item.at,
+    text: full ? item.text : item.text.slice(0, 1200), truncated: !full && item.text.length > 1200,
+    ...fileContext(channel, item),
+  } : null
+  const requestPreview = request?.text === row.instruction && !request?.files?.length ? null : preview(request)
+  const assignmentPreview = source?.text === row.instruction && !source?.files?.length ? null : preview(source)
+  const details = taskDetails(channel, row, member, receipt, { full })
+  const question = channel.messages.find(item => item.id === questionId)
+  const questionPreview = question?.closedByTransfer ? null : preview(question)
+  const canReadIntroductions = member.id === channel.leaderId || row.planningStage === 'confirm'
+  if (questionPreview && Array.isArray(question.options)) questionPreview.options = question.options
+  return {
+    ...details, ...fileContext(channel, request, source), leaderId: channel.leaderId,
+    members: activeMembers(channel).map(person => ({
+      ...authorOf(person),
+      ...(canReadIntroductions && person.introduction ? { introduction: person.introduction } : {}),
+    })),
+    request: requestPreview,
+    assignment: assignmentPreview,
+    answers: answers.map(preview),
+    question: questionPreview,
+    recent: channel.messages.filter(item => !item.closedByTransfer && !excluded.has(item.id)).slice(-16).map(preview),
+    rulesRevision: channel.rulesRevision ?? 1,
+    guidance: channel.mode === 'auto' ? '目标不清时自行判断或交给组长。执行后调用 channel_result，交接用 channel_assign。'
+      : '需要缩小目标时调用 channel_ask，用户答复后继续。目标清楚时直接执行并调用 channel_result。',
+  }
+}
+
+function assignTask(channel, row, member, receipt, args) {
+  const owner = activeMembers(channel).find(m => m.id === args.member_id && m.id !== member.id && m.ready !== false)
+  if (!owner) throw new Error('请选择本频道的其他成员')
+  if (row.treeRootId) {
+    if (row.kind !== 'execution') throw new Error('只有执行任务可以继续拆分')
+    const children = channel.tasks.filter(item => item.parentId === row.id)
+    const repeated = children.find(item => item.memberId === owner.id && item.goal === args.instruction)
+    if (repeated) return { childTaskId: repeated.id }
+    if (children.length >= 32) throw new Error('同一执行任务最多拆分 32 个子任务')
+    const root = channel.tasks.find(item => item.id === row.treeRootId)
+    const child = treeTask(channel, root, owner, row.id, 'execution', args.instruction, { assignedBy: authorOf(member) })
+    return { childTaskId: child.id }
+  }
+  const published = message(channel, authorOf(member), args.instruction, 'assignment', row.sourceId)
+  published.to = owner.id
+  Object.assign(published, publicAttribution(receipt))
+  return { assignmentId: published.id, childTaskId: task(channel, owner, published, row.requestId, row.id).id }
+}
+
+function settle(channel, row, member, receipt, name, args) {
+  const author = authorOf(member)
+  let published
+  switch (name) {
+    case 'channel_assign': {
+      const assignment = assignTask(channel, row, member, receipt, args)
+      Object.assign(receipt, assignment)
+      Object.assign(row, assignment)
+      row.status = 'delegated'
+      break
+    }
+    case 'channel_ask':
+      if (channel.mode !== 'ask') throw new Error('本频道采用自动处理，请自行判断或将任务交给组长')
+      published = message(channel, author, args.question, 'question', row.sourceId)
+      if (args.options !== undefined) {
+        if (!Array.isArray(args.options) || args.options.length > 20 || args.options.some(option => typeof option !== 'string' || !option.trim() || option.length > 500)) {
+          throw new Error('提问选项必须是最多 20 项的非空字符串列表')
+        }
+        published.options = [...new Set(args.options.map(option => option.trim()))]
+      }
+      receipt.questionId = row.questionId = published.id
+      published.taskId = row.id
+      row.pendingQuestionId = published.id
+      row.status = 'waiting'
+      if (hasLiveChildren(channel, row)) {
+        row.waitingForChildren = true
+        row.error = '等待用户答复和子任务完成'
+      }
+      break
+    case 'channel_result':
+      published = message(channel, author, args.text, 'result', row.requestId, undefined, resultFileReferences(args.files))
+      receipt.resultId = row.resultId = published.id
+      row.status = 'done'
+      break
+    default: throw new Error('未知频道工具')
+  }
+  if (published) {
+    Object.assign(published, publicAttribution(receipt))
+    queueTaskMessage(channel, row, published)
+  }
+  row.settledNotice = receipt.noticeId
+  receipt.settledTool = row.settledTool = name
+}
+
+function sameSubmission(channel, receipt, name, args) {
+  if (receipt.settledTool !== name) return false
+  const id = receipt.resultId ?? receipt.assignmentId ?? receipt.questionId
+  const published = channel.messages.find(m => m.id === id)
+  const body = name === 'channel_assign' ? args.instruction : name === 'channel_ask' ? args.question : args.text
+  if (!published || published.text !== text(body, '消息')) return false
+  if (name === 'channel_assign') return published.to === args.member_id
+  if (name === 'channel_result') return sameFiles(published, resultFileReferences(args.files))
+  if (name === 'channel_ask') {
+    const options = args.options === undefined ? [] : args.options
+    if (!Array.isArray(options) || options.length > 20) return false
+    const normalized = [...new Set(options.map(option => text(option, '提问选项', 500)))]
+    return JSON.stringify(published.options ?? []) === JSON.stringify(normalized)
+  }
+  return true
+}
+
+const closedStatuses = new Set(['done', 'delegated', 'cancelled'])
+const discussionLength = 5
+
+function hasLiveChildren(channel, row) {
+  const pending = channel.tasks.filter(child => child.parentId === row.id)
+  const visited = new Set()
+  while (pending.length) {
+    const child = pending.pop()
+    if (visited.has(child.id)) continue
+    visited.add(child.id)
+    if (child.status === 'done' || child.status === 'cancelled') continue
+    if (child.status !== 'delegated') return true
+    pending.push(...channel.tasks.filter(candidate => candidate.parentId === child.id))
+  }
+  return false
+}
+
+function queueTask(row) {
+  row.status = 'queued'
+  row.noticeId = null
+  delete row.waitingForChildren
+  delete row.error
+}
+
+function resumeParent(channel, row) {
+  if (row.treeRootId) return
+  const parent = channel.tasks.find(item => item.id === row.parentId)
+  if (!parent || !parent.waitingForChildren || hasLiveChildren(channel, parent)) return
+  const plan = replyPlan(channel, parent)
+  if (plan?.parentTaskId === parent.id && !plan.resultId
+    && (channel.tasks.find(item => item.id === plan.taskId)?.status === 'cancelled'
+      || channel.discussions.find(item => item.id === plan.discussionId)?.status === 'cancelled')) {
+    parent.error = '指定回复流程已取消，等待用户处理'
+    return
+  }
+  parent.waitingForChildren = false
+  if (parent.status === 'paused' && !parent.pendingQuestionId) {
+    if (!finishReplyParent(channel, parent)) queueTask(parent)
+  }
+  else if (parent.status === 'waiting') delete parent.error
+  resumeParent(channel, parent)
+}
+
+function replyPlan(channel, row) {
+  return channel.replyPlans?.[row.requestId]
+}
+
+function isPublicReply(plan, row, memberId = row.memberId) {
+  return plan?.taskId === row.id && plan.memberId === memberId
+}
+
+function finishReplyParent(channel, row, turn) {
+  const plan = replyPlan(channel, row)
+  if (!plan?.resultId || plan.parentTaskId !== row.id || hasLiveChildren(channel, row)) return false
+  endAttempt(row, row.noticeId, 'completed', turn)
+  row.status = 'done'
+  row.noticeId = null
+  delete row.error
+  delete row.waitingForChildren
+  return true
+}
+
+function endAttempt(row, noticeId, status, turn, reason) {
+  const attempt = row.attempts?.find(item => item.noticeId === noticeId)
+  if (!attempt) return
+  if (Number.isSafeInteger(turn)) attempt.turn = turn
+  attempt.status = status
+  attempt.endedAt = Date.now()
+  if (reason) attempt.reason = reason
+}
+
+function interruptDelivery(channel, row, reason, { requeue = false, turn } = {}) {
+  if (row.treeRootId) {
+    const children = channel.tasks.some(item => item.parentId === row.id)
+    endAttempt(row, row.noticeId, children ? 'yielded' : requeue ? 'requeued' : 'interrupted', turn, reason)
+    if (requeue) queueTask(row)
+    else {
+      row.status = 'paused'
+      row.noticeId = null
+      row.error = reason
+      if (children) row.waitingForChildren = true
+    }
+    return
+  }
+  if (finishReplyParent(channel, row, turn)) return
+  const receipt = row.receipts.find(item => item.noticeId === row.noticeId)
+  const liveChildren = hasLiveChildren(channel, row)
+  const waiting = liveChildren
+    || receipt?.hadLiveChildren || receipt?.actions?.some(item => item.tool === 'channel_assign' || item.tool === 'channel_discuss')
+  const status = waiting ? 'yielded' : requeue ? 'requeued' : 'interrupted'
+  endAttempt(row, row.noticeId, status, turn, waiting ? undefined : reason)
+  if (waiting && liveChildren) {
+    row.status = 'paused'
+    row.noticeId = null
+    row.error = '等待子任务或双人讨论完成'
+    row.waitingForChildren = true
+  } else if (requeue || waiting) {
+    queueTask(row)
+  } else {
+    row.status = 'paused'
+    row.noticeId = null
+    row.error = reason
+  }
+}
+
+function queueDiscussionContexts(channel, discussion, stage, memberIds, discussionTurn) {
+  for (const memberId of memberIds) {
+    channel.pendingDiscussionContexts.push({ id: randomUUID(), memberId, discussionId: discussion.id, stage, discussionTurn })
+  }
+}
+
+function queueDiscussionTurn(channel, parent, discussion, number) {
+  const speaker = discussion.participants[(number - 1) % 2]
+  const member = activeMembers(channel).find(item => item.id === speaker.id)
+  if (!member) throw new Error('讨论成员已不在频道中')
+  const phase = number === 1 ? '提出开场观点' : number === discussionLength ? '综合前四棒，向组长交付总结' : '回应对方上一棒的观点'
+  const row = task(channel, member, {
+    id: parent.sourceId, author: discussion.startedBy,
+    text: `双人讨论第 ${number}/${discussionLength} 棒。请${phase}。`,
+  }, parent.requestId, parent.id)
+  Object.assign(row, { discussionId: discussion.id, discussionTurn: number })
+  row.goal = discussion.topic
+  discussion.turns.push({ number, taskId: row.id, memberId: speaker.id, status: 'pending' })
+  return row
+}
+
+function startDiscussion(channel, row, leader, args) {
+  const members = activeMembers(channel)
+  const first = members.find(item => item.id === args.a_member_id)
+  const second = members.find(item => item.id === args.b_member_id)
+  if (!first || !second || first.id === second.id) throw new Error('请选择本频道中两位不同的讨论成员')
+  let plan = replyPlan(channel, row)
+  if (args.reply_member_id) {
+    const replyMember = members.find(item => item.id === args.reply_member_id && item.ready !== false)
+    if (!replyMember) throw new Error('请选择本频道已就绪的指定回复成员')
+    if (plan && plan.memberId !== replyMember.id) throw new Error('回复成员与用户指定的成员不符')
+    if (!plan) {
+      if (channel.messages.some(item => item.kind === 'result' && item.replyTo === row.requestId)) {
+        throw new Error('该需求已有公开结果，无法再指定单一回复成员')
+      }
+      plan = (channel.replyPlans ??= {})[row.requestId] = { memberId: replyMember.id }
+    }
+    const existing = channel.discussions.find(item => item.id === plan.discussionId)
+    if (existing) {
+      if (existing.taskId !== row.id || existing.topic !== args.topic || existing.participants[0].id !== first.id
+        || existing.participants[1].id !== second.id || existing.status === 'cancelled') {
+        throw new Error('该需求已绑定一次指定回复人的讨论')
+      }
+      return { discussionId: existing.id, childTaskId: existing.turns[0].taskId, replyMemberId: plan.memberId }
+    }
+  }
+  if (channel.discussions.some(item => item.taskId === row.id && item.status === 'running')) throw new Error('请等当前双人讨论结束')
+  const discussion = {
+    id: randomUUID(), taskId: row.id, topic: args.topic, startedBy: authorOf(leader), status: 'running',
+    participants: [authorOf(first), authorOf(second)], turns: [],
+  }
+  channel.discussions.push(discussion)
+  if (plan) {
+    Object.assign(plan, { parentTaskId: row.id, discussionId: discussion.id })
+    discussion.replyMemberId = plan.memberId
+  }
+  queueDiscussionContexts(channel, discussion, 'start', [first.id, second.id])
+  return { discussionId: discussion.id, childTaskId: queueDiscussionTurn(channel, row, discussion, 1).id,
+    ...(plan ? { replyMemberId: plan.memberId } : {}) }
+}
+
+function requireDiscussionTurn(channel, row) {
+  const discussion = channel.discussions.find(item => item.id === row.discussionId)
+  const turn = discussion?.turns.at(-1)
+  if (discussion?.status !== 'running' || turn?.status !== 'pending' || turn.taskId !== row.id
+    || turn.number !== row.discussionTurn || turn.memberId !== row.memberId) throw new Error('这项讨论的当前发言任务已变更')
+  return { discussion, turn }
+}
+
+function discussionContextInput(channel, discussion, context, member, body) {
+  const parent = channel.tasks.find(row => row.id === discussion.taskId)
+  const turn = context.stage === 'start' ? null : discussion.turns[context.discussionTurn - 1]
+  const speaker = turn ? discussion.participants.find(item => item.id === turn.memberId) : discussion.startedBy
+  const request = originalRequest(channel, parent)
+  const files = context.stage === 'start' ? fileContext(channel, request) : {}
+  let summary, content
+  if (context.stage === 'start') {
+    summary = `${speaker.name} 发起双人讨论 · ${discussion.participants.map(item => item.name).join(' / ')}`
+    content = `组长 ${speaker.name} 发起双人讨论。\n讨论交办：${discussion.topic}`
+  } else if (context.stage === 'summary') {
+    summary = `${speaker.name} 提交的讨论总结`
+    content = `${summary}：\n${body}`
+  } else {
+    summary = `${speaker.name} · 讨论第 ${turn.number}/${discussionLength} 棒`
+    content = `${summary}：\n${body}`
+  }
+  const source = {
+    summary, channelId: channel.id, channelName: channel.name, ...files,
+    taskId: turn?.taskId ?? parent.id, parentTaskId: parent.id, sourceId: parent.sourceId, requestId: parent.requestId,
+    memberId: member.id, memberName: member.name, sessionId: member.sessionId, assignedBy: discussion.startedBy,
+    discussionId: discussion.id, stage: context.stage, speakerId: speaker.id, speakerName: speaker.name,
+  }
+  if (turn) Object.assign(source, { discussionTurn: turn.number, noticeId: turn.noticeId, receiptId: turn.receiptId })
+  return visibleContext(context.id, source, [
+    content,
+    context.stage === 'start' && request?.text !== discussion.topic && request?.text && `原始需求：${request.text}`,
+    fileText(files.files),
+  ])
+}
+
+function resultAttachmentIds(value) {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > 12 || value.some(id => typeof id !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(id))) {
+    throw new Error('attachment_ids 需要填写本轮生成的附件 ID，最多 12 个。')
+  }
+  return [...new Set(value)].sort()
+}
+
+function resultAttachmentBlocks(ids, entry) {
+  if (!ids.length) return []
+  if (entry.claims.size !== 1) throw new Error('本轮同时领取了多项频道任务，无法确认附件归属。请单独处理这项任务后交付。')
+  const selected = new Set(ids)
+  const available = new Map()
+  for (const event of entry.agent.session.snapshotEvents()) {
+    if (event.seq <= entry.start || event.data?.turn !== entry.turn
+      || event.type !== 'tool/result' && event.type !== 'assistant/message') continue
+    const message = event.data.message
+    if (!message || message.isError) continue
+    for (const block of message.content ?? []) {
+      if ((block.type === 'file' || block.type === 'image') && selected.has(block.attachment?.attachmentId)) {
+        available.set(block.attachment.attachmentId, block)
+      }
+    }
+  }
+  return ids.map(id => {
+    const block = available.get(id)
+    if (!block) throw new Error('只能附上当前成员为本轮频道任务生成的附件。其他会话或此前单聊的附件请重新添加到频道。')
+    if (block.type === 'file') return block
+    const ref = block.attachment
+    const extension = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' }[ref.mediaType]
+    if (!extension) throw new Error('该图片格式暂不能作为频道附件交付。')
+    const currentExtension = extname(ref.name ?? '')
+    const stem = currentExtension ? ref.name.slice(0, -currentExtension.length) : ref.name
+    return { type: 'file', attachment: { ...ref, name: (stem || '成果图片') + extension } }
+  })
+}
+
+function prepareResultFilePlan(channel, args, entry) {
+  const referenced = resultFileReferences(args.files)
+  const blocks = resultAttachmentBlocks(resultAttachmentIds(args.attachment_ids), entry)
+  const uploads = channelUploads(channel.id, blocks)
+  const files = fileReferences([...new Set([...referenced, ...uploads.map(upload => upload.path)])])
+  return { referenced, uploads, files }
+}
+
+function toolSubmission(name, args) {
+  switch (name) {
+    case 'channel_plan': {
+      if (!Array.isArray(args.deliverables) || !args.deliverables.length || args.deliverables.length > 8) throw new Error('规划需要 1 至 8 份交付')
+      return { deliverables: args.deliverables.map(draft => {
+        if (!Array.isArray(draft.executions) || !draft.executions.length || draft.executions.length > 32) throw new Error('每份交付需要 1 至 32 项执行任务')
+        return {
+          goal: text(draft.goal, '交付目标'), recipient_id: draft.recipient_id, reporter_id: draft.reporter_id,
+          executions: draft.executions.map(item => {
+            if (item.depends_on !== undefined && !Array.isArray(item.depends_on)) throw new Error('执行依赖必须是键列表')
+            return { key: text(item.key, '执行键', 64), member_id: item.member_id, goal: text(item.goal, '执行目标'),
+              depends_on: [...new Set((item.depends_on ?? []).map(key => text(key, '执行依赖键', 64)))] }
+          }),
+        }
+      }) }
+    }
+    case 'channel_assign': return { member_id: args.member_id, instruction: text(args.instruction, '交办') }
+    case 'channel_discuss': return {
+      a_member_id: args.a_member_id, b_member_id: args.b_member_id, topic: text(args.topic, '讨论交办'),
+      ...(args.reply_member_id === undefined ? {} : { reply_member_id: text(args.reply_member_id, '回复成员', 256) }),
+    }
+    case 'channel_ask': {
+      const submission = { question: text(args.question, '问题') }
+      if (args.options !== undefined) {
+        if (!Array.isArray(args.options) || args.options.length > 20) throw new Error('提问选项必须是最多 20 项的字符串列表')
+        submission.options = args.options.map(option => text(option, '提问选项', 500))
+        if (new Set(submission.options).size !== submission.options.length) throw new Error('提问选项不能重复')
+      }
+      return submission
+    }
+    case 'channel_read': return { full: args.full === true }
+    case 'channel_result': {
+      const files = resultFileReferences(args.files).sort()
+      const attachmentIds = resultAttachmentIds(args.attachment_ids)
+      return { text: text(args.text, '结果'), ...(files.length ? { files } : {}),
+        ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}) }
+    }
+    default: throw new Error('未知频道工具')
+  }
+}
+
+function actionResponse(action) {
+  switch (action.tool) {
+    case 'channel_plan': return `已确认 ${action.submissionIds.length} 份交付。系统将按前置依赖派工，收齐直接子任务后完成交接。`
+    case 'channel_assign': return `已派工（子任务 ${action.childTaskId}）。可以继续派工。派完可结束本轮，等子任务完成后再提交本任务的结果。`
+    case 'channel_discuss': return action.replyMemberId
+      ? `双人讨论（${action.discussionId}）已记录。五棒完成后只派给指定回复成员公开答复。`
+      : `已启动双人讨论（${action.discussionId}）。第 1 棒进入排队。组长将在 A 提交总结后继续本任务。`
+    default: return action.discussionId ? '本棒已提交。' : action.internalResultId ? '已保存内部结果。' : '已记录到频道'
+  }
+}
+
+function recordTaskAction(row, kind, reason, by) {
+  const history = row.history ??= []
+  history.push({ kind, at: Date.now(), ...(by ? { by } : {}), ...(reason ? { reason } : {}) })
+}
+
+function recordCancellation(row, cancellationId, reason) {
+  if (!row.cancellation || row.cancellation.resumedAt) {
+    row.cancellation = {
+      id: cancellationId, by: { kind: 'user' }, at: Date.now(), previousStatus: row.status,
+      pendingQuestionId: row.pendingQuestionId ?? (row.status === 'waiting' ? row.questionId : null),
+      sourceId: row.sourceId, requestId: row.requestId, instruction: row.instruction,
+      ...(reason ? { reason } : {}),
+    }
+  }
+}
+
+function cancelContinuousTask(cwd, channel, row, cancelled, turns, reason, { by = 'user', cancellationId = randomUUID() } = {}) {
+  if (by === 'user') recordCancellation(row, cancellationId, reason)
+  const pending = [row]
+  const visited = new Set()
+  const discussionIds = new Set()
+  while (pending.length) {
+    const current = pending.pop()
+    if (visited.has(current.id)) continue
+    visited.add(current.id)
+    if (current.discussionId) discussionIds.add(current.discussionId)
+    pending.push(...channel.tasks.filter(child => child.parentId === current.id))
+    if (current.discussionId) pending.push(...channel.tasks.filter(item => item.discussionId === current.discussionId))
+    if (closedStatuses.has(current.status)) continue
+    if (current !== row && current.treeRootId && by === 'user') recordCancellation(current, cancellationId, reason)
+    if (current.noticeId && current.status === 'delivering') {
+      const member = channel.members.find(item => item.id === current.memberId)
+      if (member) cancelled.push(reference(cwd, channel, current, member))
+      const entry = member && turns.get(member.sessionId)
+      const turn = entry?.claims.get(current.id)?.ref.noticeId === current.noticeId ? entry.turn : undefined
+      endAttempt(current, current.noticeId, 'cancelled', turn, reason)
+    }
+    recordTaskAction(current, 'cancel', reason, by)
+    current.status = 'cancelled'
+    current.noticeId = null
+    current.pendingQuestionId = null
+    delete current.error
+    delete current.waitingForChildren
+  }
+  for (const discussion of channel.discussions.filter(item => discussionIds.has(item.id))) {
+    if (discussion.status === 'running') discussion.status = 'cancelled'
+    for (const turn of discussion.turns) if (turn.status === 'pending') turn.status = 'cancelled'
+  }
+  resumeParent(channel, row)
+}
+
+function queueCancellationLeaderNotice(channel, row) {
+  const cancellation = row.cancellation
+  if (!cancellation || channel.leaderNotices.some(notice => notice.cancellationId === cancellation.id)) return
+  channel.leaderNotices.push({
+    id: cancellation.id, type: 'cancellation', cancellationId: cancellation.id, taskId: row.id,
+    memberId: row.memberId, sourceId: row.sourceId, requestId: row.requestId,
+    instruction: row.instruction, reason: cancellation.reason ?? null, status: 'queued', at: cancellation.at,
+  })
+}
+
+function queueBlockedLeaderNotice(channel, row, reason, failedNoticeId) {
+  if (channel.mode !== 'auto') return
+  const id = `group-channel-blocked-${failedNoticeId}`
+  if (channel.leaderNotices.some(notice => notice.id === id)) return
+  const blockingItems = channel.tasks.filter(item => item.parentId === row.id && !closedStatuses.has(item.status))
+    .map(item => ({ taskId: item.id, memberId: item.memberId,
+      memberName: channel.members.find(member => member.id === item.memberId)?.name,
+      status: item.status, instruction: item.instruction, reason: item.error ?? null }))
+  channel.leaderNotices.push({
+    id, type: 'blocked', taskId: row.id, memberId: row.memberId,
+    memberName: channel.members.find(member => member.id === row.memberId)?.name,
+    sourceId: row.sourceId, requestId: row.requestId, instruction: row.instruction,
+    reason, blockingItems, status: 'queued', at: Date.now(),
+  })
+}
+
+function queueBlockedQuestion(channel, row, reason) {
+  if (channel.mode !== 'ask' || row.pendingQuestionId) return
+  const member = channel.members.find(item => item.id === row.memberId)
+  if (!member) return
+  const question = message(channel, authorOf(member),
+    `任务执行中断：${reason}。如果仍需处理，请说明如何继续；如果不再需要，请取消任务。`,
+    'question', row.sourceId)
+  question.taskId = row.id
+  row.questionId = question.id
+  row.pendingQuestionId = question.id
+  row.status = 'waiting'
+  row.error = reason
+  queueTaskMessage(channel, row, question)
+}
+
+function transferContinuousTask(channel, row, owner, reason) {
+  if (row.treeRootId) throw new Error('任务树保留规划确认的负责人，请局部重试')
+  if (row.replyDiscussionId) throw new Error('指定回复任务只能由用户指定的成员完成')
+  const plan = replyPlan(channel, row)
+  if (plan && (plan.parentTaskId === row.id || (!plan.parentTaskId && row.memberId === channel.leaderId && !row.parentId))) {
+    throw new Error('指定回复流程的组织任务不能移交')
+  }
+  if (!owner || owner.id === row.memberId) throw new Error('请选择本频道另一位成员接手')
+  const pendingQuestionId = row.pendingQuestionId ?? (row.status === 'waiting' ? row.questionId : null)
+  if (closedStatuses.has(row.status) || row.status === 'waiting' && !pendingQuestionId) throw new Error('当前任务状态不能移交')
+  if (row.discussionId) throw new Error('双人讨论棒次不能单独移交')
+  const childRows = channel.tasks.filter(child => child.parentId === row.id)
+  const liveChildren = childRows.filter(child => child.status !== 'done' && child.status !== 'cancelled'
+    && (child.status !== 'delegated' || hasLiveChildren(channel, child)))
+  const progress = submittedProgress(channel, row, pendingQuestionId)
+  const source = message(channel, row.assignedBy, row.instruction, 'assignment', row.sourceId)
+  source.to = owner.id
+  const successor = task(channel, owner, source, row.requestId, row.parentId)
+  source.taskId = successor.id
+  source.transferFromTaskId = row.id
+  successor.handoffs = [...(row.handoffs ?? []), {
+    fromTaskId: row.id, fromMemberId: row.memberId, toMemberId: owner.id,
+    reason, progress, at: Date.now(),
+  }]
+  successor.instruction = row.instruction
+  successor.answers = [...(row.answers ?? [])]
+  const answerMessages = successor.answers.map(id => channel.messages.find(item => item.id === id)).filter(Boolean)
+  const answeredQuestions = new Set(answerMessages.map(item => item.replyTo).filter(Boolean))
+  const lastAnsweredQuestionId = answerMessages.at(-1)?.replyTo
+  if (lastAnsweredQuestionId) successor.questionId = successor.answeredQuestionId = lastAnsweredQuestionId
+  for (const entry of channel.messages) {
+    if (answeredQuestions.has(entry.id) || successor.answers.includes(entry.id)) queueTaskMessage(channel, successor, entry)
+  }
+  if (liveChildren.length) {
+    successor.status = 'paused'
+    successor.waitingForChildren = true
+    successor.error = '接手任务并等待现有子任务'
+  }
+  if (row.noticeId && row.status === 'delivering') {
+    const receipt = row.receipts.find(item => item.noticeId === row.noticeId)
+    endAttempt(row, row.noticeId, 'yielded', receipt?.turn, `已移交给 ${owner.name}：${reason}`)
+  }
+  const question = channel.messages.find(item => item.id === pendingQuestionId && item.kind === 'question')
+  if (question) {
+    question.closedByTransfer = true
+    successor.handoffs.at(-1).closedQuestionId = question.id
+  }
+  row.status = 'delegated'
+  row.noticeId = null
+  row.pendingQuestionId = null
+  row.successorTaskId = successor.id
+  row.handoffs = [...(row.handoffs ?? []), {
+    toTaskId: successor.id, toMemberId: owner.id, reason, progress, at: Date.now(),
+  }]
+  recordTaskAction(row, 'transfer', reason)
+  for (const child of childRows) child.parentId = successor.id
+  resumeParent(channel, row)
+  return successor
+}
+
+export class GroupModeService extends Service {
+  static inject = [
+    'agents', 'agentDefaultModel', 'sessions', 'sessionQuery', 'sessionProjections', 'sessionPersistence', 'commands', 'tools',
+    'sessionController', 'agentPresets', 'workspaceRegistry', 'llm', 'workingDirectory', 'permissionPresets',
+    'shell', 'approval', 'sandboxPolicy', 'attachments', 'systemPrompt',
+  ]
+
+  constructor(ctx) {
+    super(ctx, 'groupMode')
+    this.store = new ChannelStore()
+    this.turns = new Map()
+    this.notices = new Map()
+    this.running = new Map()
+    this.identities = new Map()
+    this.routes = new Map()
+    this.pendingForks = new Map()
+    this.pendingExecutionOptions = new Map()
+    this.appliedExecutionTurns = new Map()
+    this.deliveringLeaderNotices = new Set()
+    this.setupSessions = new Set()
+    this.readyChannels = new Set()
+    this.closed = false
+  }
+
+  async [Service.init]() {
+    const ctx = this.ctx
+    this.agents = ctx.agents
+    this.sessions = ctx.sessions
+    this.sessionController = ctx.sessionController
+    this.agentPresets = ctx.agentPresets
+    this.sessionQuery = ctx.sessionQuery
+    this.persistence = ctx.sessionPersistence
+    this.workingDirectory = ctx.workingDirectory
+    this.workspaceRegistry = ctx.workspaceRegistry
+    this.llm = ctx.llm
+    this.permissionPresets = ctx.permissionPresets
+    this.shell = ctx.shell
+    this.approval = ctx.approval
+    this.sandboxPolicy = ctx.sandboxPolicy
+    this.sessionTitle = ctx.get('sessionTitle')
+    ctx.systemPrompt.section({
+      name: 'group-channel:member-identity', order: 700, interpolate: false,
+      text: ({ agent }) => {
+        const identity = this.identities.get(agent?.id)
+        return !this.closed && identity && identity.agent === agent ? identity.text() : ''
+      },
+    })
+    ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+      const assembly = await next()
+      // Older versions registered this section on the member's long-lived Agent.
+      // Ignore that leftover section during the first live upgrade.
+      if (!assembly.sections.some(section => section.name === 'group-channel-identity')) return assembly
+      return { ...assembly, sections: assembly.sections.filter(section => section.name !== 'group-channel-identity') }
+    }, { global: true })
+    ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
+      const isSetup = m => isSetupInput(m, agent.id)
+      const settingUp = this.setupSessions.has(agent.id) && messages.some(isSetup)
+      // rc.5 completes an empty first step without making a model request.
+      if (settingUp && messages.every(isSetup)) return { kind: 'enter', messages: [] }
+      const decision = await next()
+      if (decision.kind !== 'enter') return decision
+      let admitted = settingUp ? decision.messages.filter(m => !isSetup(m)) : decision.messages
+      const route = this.routes.get(agent.id)
+      const handoffWake = admitted.some(input => isChannelContext(input.source) && input.source.stage === 'handoff')
+      const hasInput = admitted.some(input => input.source.kind === leaderNoticeKind || !isRuntimeInput(input))
+      if (this.closed || !route?.memberId || route.removed || !handoffWake && (!hasInput || hasSystemHead(agent.session))) {
+        return settingUp ? { ...decision, messages: admitted } : decision
+      }
+      const channel = await this.store.read(route.cwd, route.channelId)
+      const member = activeMembers(channel).find(item => item.id === route.memberId && item.sessionId === agent.id)
+      if (this.closed || !member || this.agents.get(agent.id) !== agent) return { ...decision, messages: admitted }
+      if (handoffWake) {
+        const expected = new Set(pendingHandoffs(channel, member.id).map(row => row.handoff.id))
+        admitted = admitted.filter(input => input.source.stage !== 'handoff' || expected.has(input.id))
+        if (hasSystemHead(agent.session)) return { ...decision, messages: admitted }
+      }
+      // 宿主接纳步骤消息时会先写受保护的系统头。此处只提供正文；
+      // 投递标记等这些稳定 ID 实际落盘后再更新。
+      const { inputs } = await this.pendingMemberContexts(channel, member, agent.session)
+      if (this.closed || this.agents.get(agent.id) !== agent || this.routes.get(agent.id)?.removed) {
+        return { ...decision, messages: admitted }
+      }
+      const claimedIds = new Set(admitted.map(input => input.id))
+      return { ...decision, messages: [...inputs.filter(input => !claimedIds.has(input.id)), ...admitted] }
+    }, { global: true, prepend: true })
+    // Agent lifecycle events are scoped to the agent carrier. This service
+    // lives at the application root, so opt in to receiving routed events.
+    ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+      // rc.5 emits insertion synchronously, before followup starts claiming.
+      if ((message.source.kind === wakeKind || message.source.kind === cancellationKind && message.source.form === 'wake')
+        && this.routes.has(agent.id)) agent.inbox.remove(message.id)
+    }, { global: true })
+    ctx.on('agent/inbox/claimed', payload => this.claimed(payload), { global: true })
+    ctx.on('agent/inbox/discarded', ({ agent, message }) => {
+      if (agent.status === 'idle') queueMicrotask(() => this.wakeForks(agent.id))
+      if (message.source.kind === leaderNoticeKind) queueMicrotask(() => {
+        const route = this.routes.get(agent.id)
+        if (!route?.memberId || route.channelId !== message.source.channelId) return
+        const stillPending = pendingInputs(agent).some(input => input.id === message.id && input.source.kind === leaderNoticeKind)
+        if (stillPending) return
+        const observed = deliveryHistory(agent.session).leaderNotices.get(message.id)
+        if (observed?.status === 'claimed' && observed.logged) return
+        this.runDetached(async () => {
+          const channel = await this.store.update(route.cwd, route.channelId, state => {
+            const notice = state.leaderNotices?.find(item => item.id === message.id)
+            if (!notice || !['delivering', 'delivered'].includes(notice.status)) return false
+            notice.status = 'queued'
+          })
+          this.schedule(route.cwd, channel, route.memberId)
+        })
+      })
+      const ref = this.notices.get(message.id)
+      if (ref?.sessionId !== agent.id) return
+      // Editing or steering a queued input removes and reinserts the same ID
+      // synchronously. Observe the final queue before deciding it was withdrawn.
+      queueMicrotask(() => {
+        if (this.closed || this.notices.get(message.id) !== ref) return
+        const pending = pendingInputs(agent).find(input => input.id === message.id)
+        if (pending ? matchesNotice(pending, ref) : this.turns.get(agent.id)?.claims.get(ref.taskId)?.ref === ref) return
+        this.park(ref, '通知已撤回或修改').catch(report)
+      })
+    }, { global: true })
+    ctx.on('session/event', (session, event) => this.sessionEvent(session, event), { global: true })
+    ctx.on('agent/turn-stopping', async ({ agent }) => {
+      const route = this.routes.get(agent.id)
+      if (!this.closed && route?.memberId && !route.removed) await this.applyPendingExecutionOptions(agent)
+    }, { global: true })
+    ctx.on('agent/status', ({ agent, status }) => {
+      // rc.5 leaves keepInbox work parked after an abort or a failed driver.
+      const route = this.routes.get(agent.id)
+      if (status === 'idle') queueMicrotask(() => this.wakeForks(agent.id))
+      if (status === 'idle' && route?.memberId) queueMicrotask(async () => {
+        try {
+          const currentRoute = this.routes.get(agent.id)
+          if (this.closed || !currentRoute?.memberId || currentRoute.removed) return
+          await this.applyPendingExecutionOptions(agent)
+          await this.wakePending(agent)
+          if (!this.closed && this.agents.get(agent.id) === agent) {
+            const channel = await this.store.read(currentRoute.cwd, currentRoute.channelId)
+            if (channel.rulesVersion === continuousRulesVersion
+              || channel.pendingMemberMessages?.some(item => item.memberId === currentRoute.memberId)
+              || channel.members.find(member => member.id === currentRoute.memberId)?.fork?.pendingChannelHistory) {
+              this.schedule(currentRoute.cwd, channel, currentRoute.memberId)
+            }
+          }
+        } catch (error) { report(error) }
+      })
+    }, { global: true })
+    ctx.on('agent/created', ({ agent }) => {
+      if (this.routes.has(agent.id)) this.adopt(agent).catch(report)
+      this.wakeForks(agent.id)
+    }, { global: true })
+    ctx.on('agent/disposed', ({ agent }) => {
+      const identity = this.identities.get(agent.id)
+      if (identity?.agent === agent) this.identities.delete(agent.id)
+      const entry = this.turns.get(agent.id)
+      if (entry?.agent === agent) this.end(entry, 'disposed')
+      queueMicrotask(() => this.wakeForks(agent.id))
+    }, { global: true })
+    ctx.effect(() => async () => {
+      this.closed = true
+      this.identities.clear()
+      this.turns.clear()
+      this.notices.clear()
+      this.pendingForks.clear()
+      await Promise.allSettled(this.running.values())
+      await Promise.allSettled(this.store.writes.values())
+    })
+    ctx.effect(() => ctx.commands.register({
+      name: 'group-channel', description: '创建频道并管理发言、设置和任务', recordInput: false,
+      input: { hint: '频道操作 JSON', attachments: true },
+      handler: async ({ agent, rawInput, signal, attachments }) => {
+        try {
+          const result = await this.command(agent, JSON.parse(rawInput), signal, attachments)
+          return { kind: 'success', text: result ?? '已保存' }
+        } catch (error) { return { kind: 'error', text: error.message } }
+      },
+    }), 'channel command')
+    for (const definition of this.tools()) {
+      ctx.effect(() => ctx.tools.register(defineTool(definition), {
+        when: ({ agent }) => {
+          const turn = this.current(agent)
+          if (!turn) return false
+          if (definition.name === 'channel_plan') return [...turn.claims.values()].some(claim => claim.ref.planningStage === 'confirm')
+          return definition.name !== 'channel_discuss' || this.routes.get(agent.id)?.rulesVersion === continuousRulesVersion
+        },
+      }), `channel tool ${definition.name}`)
+    }
+    for (const workspace of ctx.workspaceRegistry.list()) await this.recover(workspace.path).catch(report)
+    for (const agent of ctx.agents.list()) if (this.routes.has(agent.id)) await this.adopt(agent).catch(report)
+  }
+
+  async adopt(agent) {
+    if (this.identities.has(agent.id)) return
+    return this.once(`identity:${agent.id}`, async () => {
+      const route = this.routes.get(agent.id)
+      if (!route?.memberId || route.removed || this.closed || this.identities.has(agent.id)) return
+      const channel = await this.store.read(route.cwd, route.channelId)
+      const member = activeMembers(channel).find(row => row.sessionId === agent.id && row.id === route.memberId)
+      if (!member || this.routes.get(agent.id)?.removed || this.closed || this.identities.has(agent.id) || this.agents.get(agent.id) !== agent) return
+      this.assertSession(agent, member.sessionId, route.cwd, member.preset ?? 'group-member')
+      const workspace = this.workspaceFor(channel.sessionId)
+      // Creation announces the agent before attaching its workspace. Provision
+      // calls adopt again after the attachment is durable.
+      if (!workspace.sessionIds.includes(agent.id)) return
+      if (workspace.path !== route.cwd || this.workspaceFor(agent.id).id !== workspace.id) throw new Error('成员会话未绑定到频道工作区')
+      const identity = { agent, name: member.name,
+        text: () => `你是「${channel.name}」频道里的「${identity.name}」。在单聊中直接回复用户。收到频道通知时，逐项用通知里的 task_id 调用 channel_read。交付、提问和派工都要传该任务的 task_id。一轮有多个通知时请分别处理。私聊内容和普通回复留在单聊。${channel.rulesVersion === continuousRulesVersion ? '\n仅在收到双人讨论任务时使用本讨论的交办与双方发言。逐棒用 channel_result 提交，A 在第五棒向组长交付总结。组长汇报结论时不要公开讨论逐字记录。' : ''}`,
+      }
+      this.identities.set(agent.id, identity)
+    })
+  }
+
+  async resolve(sessionId) {
+    const result = await this.sessionController.resolveAgent(sessionId)
+    if (result?.error) throw result.error
+    const agent = result?.agent ?? result
+    if (agent?.id !== sessionId) throw new Error(`无法解析会话 ${sessionId}`)
+    return agent
+  }
+
+  workspaceFor(sessionId) {
+    const matches = this.workspaceRegistry.list().filter(workspace => workspace.sessionIds.includes(sessionId))
+    if (matches.length !== 1) throw new Error(`会话 ${sessionId} 的工作区归属无法确认`)
+    return matches[0]
+  }
+
+  assertSession(agent, sessionId, cwd, preset) {
+    const header = agent.session.header
+    if (agent.id !== sessionId || header.id !== sessionId || !header.cwd || relative(header.cwd, cwd) !== '' || this.agents.get(sessionId) !== agent) {
+      throw new Error(`会话 ${sessionId} 的身份或工作区元数据不匹配`)
+    }
+    if (presetOf(this.agentPresets, agent) !== preset) throw new Error(`会话 ${sessionId} 的角色与频道配置不匹配`)
+  }
+
+  routeChannel(cwd, state) {
+    const channelRoute = { cwd, channelId: state.id, rulesVersion: state.rulesVersion }
+    const routes = [[state.sessionId, channelRoute], ...state.members.map(member => [member.sessionId, {
+      ...channelRoute, memberId: member.id, removed: Boolean(member.removedAt),
+    }])]
+    for (const [id, route] of routes) {
+      const old = this.routes.get(id)
+      if (old && (old.cwd !== cwd || old.channelId !== route.channelId || old.memberId !== route.memberId)) throw new Error(`会话 ${id} 已属于其他频道或成员`)
+    }
+    for (const [id, route] of routes) {
+      this.routes.set(id, route)
+    }
+  }
+
+  async flush(session) {
+    if (!await this.sessions.flush(session)) throw new Error(`会话 ${session.id} 缺少持久化服务`)
+  }
+
+  async reserveSession(agent) {
+    // New Session can reuse any named blank in a workspace and switch its preset.
+    // A real, local-only first turn reserves this identity for all DSH entry points.
+    const stale = pendingInputs(agent).filter(input => isSetupInput(input, agent.id) || input.source.kind === wakeKind)
+    if (stale.length) {
+      for (const input of stale) agent.inbox.remove(input.id)
+      await this.flush(agent.session)
+    }
+    if (this.agents.turnBoundaryOf(agent.session).lastTurn > 0) return
+    // Recovery must register a surviving task notice before the host claims it.
+    if (pendingInputs(agent).some(input => input.source.kind === noticeKind)) return
+    if (pendingInputs(agent).some(input => input.source.kind === leaderNoticeKind)) return
+    if (agent.inbox.nextTurn.length) {
+      wake(agent)
+      await agent.whenIdle()
+      if (this.agents.turnBoundaryOf(agent.session).lastTurn === 0) throw new Error(`未能为频道保留会话 ${agent.id}`)
+      if (!this.closed && this.agents.get(agent.id) === agent && agent.inbox.hasPending) wake(agent)
+      await this.flush(agent.session)
+      return
+    }
+    const source = { kind: setupKind, sessionId: agent.id }
+    this.setupSessions.add(agent.id)
+    try {
+      agent.followup(createUserMessage({ source, content: [] }))
+      await agent.whenIdle()
+    } finally {
+      this.setupSessions.delete(agent.id)
+    }
+    if (this.agents.turnBoundaryOf(agent.session).lastTurn === 0) throw new Error(`未能为频道保留会话 ${agent.id}`)
+    // rc.5 exits an empty first step even if a real input arrived after its claim.
+    if (!this.closed && this.agents.get(agent.id) === agent && agent.inbox.hasPending) wake(agent)
+    await this.flush(agent.session)
+  }
+
+  once(key, operation) {
+    const existing = this.running.get(key)
+    if (existing) return existing
+    const pending = Promise.resolve().then(operation).finally(() => this.running.delete(key))
+    this.running.set(key, pending)
+    return pending
+  }
+
+  runDetached(operation) {
+    if (this.closed) return
+    try {
+      return this.agents.withoutInitiator(operation).catch(error => {
+        if (!this.closed && error.message !== 'agent initiator scope is disposed') report(error)
+      })
+    } catch (error) {
+      // The host can close its Agent registry before disposing the plugin.
+      if (!this.closed && error.message !== 'agent initiator scope is disposed') report(error)
+    }
+  }
+
+  async readForkEvents(sessionId, length) {
+    await using handle = await this.persistence.open(sessionId, 'read')
+    return (await handle.read(0, length)).events
+  }
+
+  async captureMemberFork(fork) {
+    const sourceWorkspace = this.workspaceFor(fork.sourceSessionId)
+    using source = await this.sessionQuery.observeSession(fork.sourceSessionId)
+    const session = this.sessions.get(fork.sourceSessionId)
+    const agent = this.agents.get(fork.sourceSessionId)
+    const header = source.header
+    if (header.origin === 'subagent') throw new Error('请选择工作区中的普通会话或频道会话')
+    const projections = source.projections
+    const values = projections?.values
+    const inbox = values?.inbox
+    if (fork.timing === 'idle' && ((agent && agent.status !== 'idle') || agent?.inbox.hasPending
+      || inbox?.['next-turn']?.length || inbox?.['next-step']?.length)) return null
+
+    const selection = values?.modelSelection?.next ?? agent?.model.current() ?? this.ctx.agentDefaultModel.currentSelection()
+    const sourceTitle = values?.title || basename(sourceWorkspace.path) || header.id
+    const sourcePreset = values?.agentPreset ?? header.agentPreset
+    const preset = sourcePreset === 'group-channel' ? 'group-member' : sourcePreset ?? this.agentPresets.defaultId
+    let eventCount
+    if (session) {
+      eventCount = source.events.length
+      if (session.seq !== eventCount && fork.timing === 'idle') return null
+      await this.flush(session)
+      const stored = await this.readForkEvents(fork.sourceSessionId, eventCount)
+      if (stored.length !== eventCount) throw new Error('来源会话的事件边界尚未持久化')
+    } else {
+      // Prepared observations may include synthetic closers for a crashed
+      // turn. Read the durable prefix separately and ensure it is still the
+      // same revision from which the projections were folded.
+      const stored = await this.readForkEvents(fork.sourceSessionId)
+      const stat = await this.persistence.stat(fork.sourceSessionId)
+      if (source.revision !== stat?.revision) {
+        if (fork.timing === 'idle') return null
+        throw new Error('来源会话在读取期间发生变化，请重试')
+      }
+      eventCount = stored.length
+    }
+    if (fork.timing === 'idle' && ((agent && agent.status !== 'idle') || agent?.inbox.hasPending
+      || session && session.seq !== source.events.length)) return null
+
+    let channelHistory
+    const sourceRoute = this.routes.get(fork.sourceSessionId)
+    if (sourceRoute) {
+      const sourceChannel = await this.store.read(sourceWorkspace.path, sourceRoute.channelId)
+      channelHistory = {
+        cwd: sourceWorkspace.path, id: sourceChannel.id, name: sourceChannel.name, count: sourceChannel.messages.length,
+      }
+    }
+    if (fork.timing === 'idle') {
+      const currentSession = this.sessions.get(fork.sourceSessionId)
+      const currentAgent = this.agents.get(fork.sourceSessionId)
+      if (currentSession !== session || (currentAgent && currentAgent.status !== 'idle') || currentAgent?.inbox.hasPending
+        || currentSession && currentSession.seq !== source.events.length) return null
+      if (!currentSession) {
+        const currentStat = await this.persistence.stat(fork.sourceSessionId)
+        if (currentStat?.revision !== source.revision || this.sessions.get(fork.sourceSessionId)) return null
+      }
+    }
+    if (this.workspaceFor(fork.sourceSessionId).id !== sourceWorkspace.id || this.closed) throw new Error('来源会话已离开工作区')
+    const inboxCounts = { 'next-turn': inbox?.['next-turn']?.length ?? 0, 'next-step': inbox?.['next-step']?.length ?? 0 }
+    return { eventCount, preset, selection, sourceTitle, inboxCounts, channelHistory }
+  }
+
+  nameMemberFork(channel, fork, cut) {
+    const name = rosterName(channel, fork.requestedName ?? cut.sourceTitle, { forkId: fork.id, useSuffix: !fork.requestedName })
+    return { ...cut, name }
+  }
+
+  async createForkAgent(workspace, fork) {
+    const { cut } = fork
+    const events = await this.readForkEvents(fork.sourceSessionId, cut.eventCount)
+    if (events.length !== cut.eventCount) throw new Error('来源会话的分叉位置不可用')
+    const time = events.at(-1)?.time ?? Date.now()
+    const seed = events.length ? buildForkSeed(events, events.at(-1).seq)
+      : [{ type: 'session/end-seed', seq: 0, time, data: { inherited: true } }]
+    const appendSeed = (type, data, surfaceOp) => {
+      seed.push({ type, seq: seed.length, time, data, ...(surfaceOp ? { surfaceOp } : {}) })
+    }
+    // Store queue removal and the destination cwd in the same seed as the history.
+    // A restart before the member is attached must also see the cleaned copy.
+    for (const [target, removedCount] of Object.entries(cut.inboxCounts)) {
+      if (removedCount) appendSeed('agent/inbox/spliced', { target, start: 0, removedCount, inserted: [], outcome: 'canceled' })
+    }
+    appendSeed('working-directory/change', { cwd: workspace.path })
+    appendSeed('agent-preset/selected', { agentPreset: cut.preset })
+    if (cut.selection?.provider && cut.selection.model) appendSeed('model/selection', cut.selection)
+    const channelHistory = cut.channelHistory && events.some(event => event.type === 'system/message')
+      && await this.store.read(cut.channelHistory.cwd, cut.channelHistory.id)
+    if (channelHistory) {
+      for (const entry of channelHistory.messages.slice(0, cut.channelHistory.count)) {
+        appendSeed('user/message', forkHistoryMessage(channelHistory, entry), 'append')
+      }
+    }
+    return (await this.agents.create({
+      sessionId: fork.sessionId,
+      seed, inheritedEventCount: cut.eventCount,
+      meta: { cwd: workspace.path, isSeeded: true, parentSession: fork.sourceSessionId, agentPreset: cut.preset },
+      agentOptions: cut.selection,
+      setup: async agentCtx => {
+        installModelSelection(agentCtx)
+        await this.agentPresets.mount(agentCtx, cut.preset)
+      },
+    })).agent
+  }
+
+  async finishMemberFork(cwd, id, fork) {
+    let state = await this.store.read(cwd, id)
+    const workspace = this.workspaceFor(state.sessionId)
+    const guard = () => {
+      if (this.closed || relative(cwd, workspace.path) !== '' || this.workspaceFor(state.sessionId).id !== workspace.id) {
+        throw new Error('频道工作区已改变')
+      }
+    }
+    guard()
+    if (!fork.cut) {
+      const cut = await this.captureMemberFork(fork)
+      if (!cut) return false
+      state = await this.store.update(cwd, id, channel => {
+        const pending = channel.memberForks.find(item => item.id === fork.id)
+        if (!pending || pending.cut) return false
+        pending.cut = this.nameMemberFork(channel, pending, cut)
+      }, false, guard)
+      fork = state.memberForks.find(item => item.id === fork.id)
+      if (!fork) return true
+    }
+    let agent
+    try { agent = await this.resolve(fork.sessionId) } catch (error) {
+      if (error.code !== 'session/not-found') throw error
+      guard()
+      agent = await this.createForkAgent(workspace, fork)
+    }
+    guard()
+    this.assertSession(agent, fork.sessionId, cwd, fork.cut.preset)
+    if (!agent.session.header.isSeeded || agent.session.header.parentSession !== fork.sourceSessionId
+      || agent.session.inheritedEventCount !== fork.cut.eventCount) throw new Error('成员副本的来源或分叉位置不匹配')
+    if (this.workingDirectory.get(agent.session) !== workspace.path || agent.inbox.hasPending) throw new Error('成员副本的工作目录或收件箱尚未就绪')
+    const previousTitle = this.sessionTitle?.get(agent.session)
+    if (this.sessionTitle && !previousTitle) this.sessionTitle.rename(agent.session, fork.cut.sourceTitle)
+    await this.reserveSession(agent)
+    await this.flush(agent.session)
+    guard()
+    if (!workspace.sessionIds.includes(agent.id)) {
+      if (this.workspaceRegistry.archivedSessionIds.includes(agent.id)
+        || this.workspaceRegistry.list().some(item => item.sessionIds.includes(agent.id))) throw new Error('成员副本的工作区已改变')
+      await workspace.attachSession(agent.id)
+    }
+    const { id: memberId, sessionId, sourceSessionId, requestedName, timing, cut } = fork
+    const member = {
+      id: memberId, sessionId, name: cut.name, preset: cut.preset, ready: true,
+      provider: cut.selection?.provider, model: cut.selection?.model,
+      fork: { sourceSessionId, requestedName, timing: fork.requestedTiming ?? timing },
+    }
+    if (cut.channelHistory?.count && !agent.session.surface.nodes.length) member.fork.pendingChannelHistory = cut.channelHistory
+    state = await this.store.update(cwd, id, channel => {
+      channel.members.push(member)
+      channel.memberForks = channel.memberForks.filter(item => item.id !== memberId)
+    }, false, guard)
+    this.routeChannel(cwd, state)
+    await this.ensureMemberExecutionBaseline(cwd, id, memberId, agent)
+    await this.adopt(agent)
+    this.schedule(cwd, state)
+    return true
+  }
+
+  watchFork(cwd, channelId, fork) {
+    if (!this.closed && !fork.error) {
+      const request = { cwd, channelId, id: fork.id, sessionId: fork.sessionId, sourceSessionId: fork.sourceSessionId }
+      this.pendingForks.set(request.sessionId, request)
+      this.scheduleFork(request)
+    }
+  }
+
+  scheduleFork(request) {
+    if (this.closed) return
+    const { cwd, channelId, id, sessionId } = request
+    this.runDetached(() => this.once(`fork:${sessionId}`, async () => {
+      if (this.closed) return
+      const channel = await this.store.read(cwd, channelId)
+      const fork = channel.memberForks.find(item => item.id === id)
+      try {
+        if (fork && !fork.error && !await this.finishMemberFork(cwd, channelId, fork)) return
+      } catch (error) {
+        if (!this.closed) await this.store.update(cwd, channelId, state => {
+          const pending = state.memberForks.find(item => item.id === id)
+          if (!pending) return false
+          pending.error = error.message ?? String(error)
+        })
+      }
+      this.pendingForks.delete(sessionId)
+    }))
+  }
+
+  wakeForks(sourceSessionId) {
+    if (this.closed) return
+    for (const request of this.pendingForks.values()) {
+      if (request.sourceSessionId !== sourceSessionId) continue
+      const running = this.running.get(`fork:${request.sessionId}`) ?? Promise.resolve()
+      running.then(() => {
+        if (this.pendingForks.get(request.sessionId) === request) this.scheduleFork(request)
+      }).catch(report)
+    }
+  }
+
+  async syncMemberTitle(cwd, id, memberId) {
+    await this.store.update(cwd, id, async channel => {
+      const member = activeMembers(channel).find(item => item.id === memberId)
+      if (!member?.titlePending) return false
+      const identity = this.identities.get(member.sessionId)
+      if (identity) identity.name = member.name
+      const agent = await this.resolve(member.sessionId)
+      this.assertSession(agent, member.sessionId, cwd, member.preset ?? 'group-member')
+      if (this.workspaceFor(agent.id).id !== this.workspaceFor(channel.sessionId).id) throw new Error('成员工作区已改变')
+      const title = `${channel.name} · ${member.name}`
+      if (this.sessionTitle && this.sessionTitle.get(agent.session)?.title !== title) this.sessionTitle.rename(agent.session, title)
+      await this.flush(agent.session)
+      delete member.titlePending
+    })
+  }
+
+  async command(agent, args, signal, attachments = []) {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('频道操作格式无效')
+    if (attachments.length && args.op !== 'post') throw new Error('只有发送频道消息时可以附加文件')
+    const workspace = this.workspaceFor(agent.id)
+    const cwd = workspace.path
+    const guard = () => {
+      signal?.throwIfAborted()
+      if (this.closed || this.workspaceFor(agent.id).id !== workspace.id) throw new Error('频道工作区已改变')
+      this.assertSession(agent, agent.id, cwd, 'group-channel')
+    }
+    guard()
+    await this.assertWorkspaceDirectory(cwd)
+    if (args.op === 'create') {
+      const id = text(args.id, '频道标识', 80)
+      if (agent.id !== args.sessionId) throw new Error('频道锚点与调用者不匹配')
+      const state = await this.store.update(cwd, id, async channel => {
+        guard()
+        const old = this.routes.get(agent.id)
+        if (old && (old.channelId !== id || old.cwd !== cwd || old.memberId)) throw new Error('频道会话已被使用')
+        if (!channel) {
+          const draft = makeChannel(id, { ...args, cwd })
+          for (const member of draft.members) {
+            const preset = await this.agentPresets.resolve(member.preset ?? 'group-member')
+            if (preset.broken) throw new Error(`「${member.name}」的角色不可用：${preset.broken}`)
+            if (member.provider) await this.validateModelSelection(member.provider, member.model, member.reasoningEffort, signal)
+            if (member.permissionPreset) this.permissionPresets.resolve(member.permissionPreset)
+          }
+          return draft
+        }
+        if (channel.sessionId !== agent.id || !matchesChannelDraft(channel, args)) {
+          throw new Error('频道标识已被不同的频道或配置使用')
+        }
+        return false
+      }, true, guard)
+      this.routeChannel(cwd, state)
+      await this.provision(cwd, id)
+      this.readyChannels.add(state.sessionId)
+      this.schedule(cwd, await this.store.read(cwd, id))
+      return
+    }
+    const route = this.routes.get(agent.id)
+    if (!route || route.memberId) throw new Error('请在频道中操作')
+    const id = route.channelId
+    if (args.channelId !== undefined && args.channelId !== id) throw new Error('所选频道与操作会话不匹配')
+    if (cwd !== route.cwd) throw new Error('频道工作区已改变')
+    const uploads = channelUploads(id, attachments)
+    if (uploads.length) await this.store.assertUploadChannel(cwd, id)
+    const cancelled = []
+    const state = await this.store.update(cwd, id, async channel => {
+      guard()
+      if (channel.sessionId !== agent.id) throw new Error('频道锚点已改变')
+      switch (args.op) {
+        case 'post': {
+          const posted = post(channel, uploads.length ? {
+            ...args, files: [...new Set([...fileReferences(args.files), ...uploads.map(upload => upload.path)])],
+          } : args)
+          if (uploads.length) {
+            await this.store.persistUploads(cwd, uploads, (ref, signal) => this.ctx.attachments.readFileStream(ref, signal), signal)
+          }
+          if (posted.duplicate) return false
+          if (args.answerTo) queueTaskMessage(channel, channel.tasks.find(row => row.id === args.answerTo), posted.message)
+          return true
+        }
+        case 'settings': {
+          if (args.leaderId !== undefined) {
+            if (!activeMembers(channel).some(m => m.id === args.leaderId && m.ready)) throw new Error('组长必须是已就绪的频道成员')
+            channel.leaderId = args.leaderId
+          }
+          if (args.mode !== undefined) channel.mode = mode(args.mode)
+          if (args.instructions !== undefined) {
+            const value = instructions(args.instructions)
+            if (value !== (channel.instructions ?? '')) channel.rulesRevision = (channel.rulesRevision ?? 1) + 1
+            channel.instructions = value
+          }
+          return
+        }
+        case 'member-introduction': {
+          const member = activeMembers(channel).find(item => item.id === args.memberId)
+          if (!member) throw new Error('成员已移除')
+          if (typeof args.introduction !== 'string' || args.introduction.length > 500) {
+            throw new Error('个人介绍不能超过 500 个字符')
+          }
+          const introduction = args.introduction.trim()
+          if (introduction === (member.introduction ?? '')) return false
+          if (introduction) member.introduction = introduction
+          else delete member.introduction
+          return true
+        }
+        case 'member-options': {
+          if (channel.rulesVersion !== continuousRulesVersion) throw new Error('当前频道规则不支持成员执行选项')
+          const member = activeMembers(channel).find(item => item.id === args.memberId)
+          if (!member) throw new Error('成员已移除')
+          const fields = ['provider', 'model', 'reasoningEffort', 'permissionPreset']
+          if (!fields.some(field => Object.hasOwn(args, field))) throw new Error('请至少提供一项执行选项')
+          if (Object.hasOwn(args, 'provider') !== Object.hasOwn(args, 'model')) throw new Error('provider 和 model 必须同时设置或清空')
+          if (args.provider === null || args.model === null) {
+            if (args.provider !== null || args.model !== null) throw new Error('provider 和 model 必须同时设置或清空')
+          }
+          const next = { ...(member.executionOptions ?? {}) }
+          let modelChanged = false
+          if (Object.hasOwn(args, 'provider')) {
+            if (args.provider === null) {
+              next.provider = null
+              next.model = null
+              if (!Object.hasOwn(args, 'reasoningEffort')) next.reasoningEffort = null
+              delete next.reasoningEffortMode
+            } else {
+              next.provider = text(args.provider, '模型提供方', 256)
+              next.model = text(args.model, '模型', 512)
+              const currentProvider = member.executionOptions?.provider === null
+                ? member.inheritedExecutionOptions?.provider
+                : member.executionOptions?.provider ?? member.provider ?? member.inheritedExecutionOptions?.provider
+              const currentModel = member.executionOptions?.model === null
+                ? member.inheritedExecutionOptions?.model
+                : member.executionOptions?.model ?? member.model ?? member.inheritedExecutionOptions?.model
+              modelChanged = next.provider !== currentProvider || next.model !== currentModel
+              if (modelChanged && (!Object.hasOwn(args, 'reasoningEffort') || args.reasoningEffort === null)) {
+                next.reasoningEffort = null
+                const usesInheritedModel = next.provider === member.inheritedExecutionOptions?.provider
+                  && next.model === member.inheritedExecutionOptions?.model
+                if (usesInheritedModel) delete next.reasoningEffortMode
+                else next.reasoningEffortMode = 'model-default'
+              }
+              let effort
+              if (Object.hasOwn(args, 'reasoningEffort')) {
+                if (args.reasoningEffort !== null) effort = text(args.reasoningEffort, '推理等级', 128)
+              } else if (next.reasoningEffortMode !== 'model-default') {
+                effort = next.reasoningEffort
+              }
+              await this.validateModelSelection(next.provider, next.model, effort, signal)
+            }
+          }
+          if (Object.hasOwn(args, 'reasoningEffort')) {
+            if (args.reasoningEffort === null) {
+              next.reasoningEffort = null
+              const provider = next.provider === null ? member.inheritedExecutionOptions?.provider
+                : next.provider ?? member.provider ?? member.inheritedExecutionOptions?.provider
+              const model = next.model === null ? member.inheritedExecutionOptions?.model
+                : next.model ?? member.model ?? member.inheritedExecutionOptions?.model
+              if (provider !== member.inheritedExecutionOptions?.provider || model !== member.inheritedExecutionOptions?.model) {
+                next.reasoningEffortMode = 'model-default'
+              }
+              else delete next.reasoningEffortMode
+            }
+            else {
+              delete next.reasoningEffortMode
+              const effort = text(args.reasoningEffort, '推理等级', 128)
+              const provider = next.provider === null ? member.inheritedExecutionOptions?.provider : next.provider ?? member.provider ?? member.inheritedExecutionOptions?.provider
+              const model = next.model === null ? member.inheritedExecutionOptions?.model : next.model ?? member.model ?? member.inheritedExecutionOptions?.model
+              if (!provider || !model) throw new Error('当前成员没有可验证推理等级的模型')
+              await this.validateModelSelection(provider, model, effort, signal)
+              next.reasoningEffort = effort
+            }
+          }
+          if (Object.hasOwn(args, 'permissionPreset')) {
+            if (args.permissionPreset === null) next.permissionPreset = null
+            else {
+              next.permissionPreset = text(args.permissionPreset, '权限等级', 128)
+              this.permissionPresets.resolve(next.permissionPreset)
+            }
+          }
+          member.executionOptions = next
+          const savedAt = Math.max(Date.now(), (member.executionOptionsState?.savedAt ?? 0) + 1)
+          member.executionOptionsState = { status: 'pending', savedAt, appliedAt: null, error: null }
+          return
+        }
+        case 'transfer': {
+          if (channel.rulesVersion !== continuousRulesVersion) throw new Error('当前频道规则不支持任务移交')
+          const row = channel.tasks.find(item => item.id === args.taskId)
+          if (!row || row.status === 'cancelled' || row.status === 'done') throw new Error('任务已结束或已取消，不能移交')
+          const reason = args.reason == null || args.reason === '' ? '组长决定移交' : text(args.reason, '移交原因', 2000)
+          const owner = activeMembers(channel).find(item => item.id === args.memberId)
+          if (!owner) throw new Error('接手成员不在此频道')
+          if (owner.id === row.memberId || owner.ready === false) throw new Error('请选择其他已就绪的接手成员')
+          if (row.noticeId && row.status === 'delivering') {
+            const member = channel.members.find(item => item.id === row.memberId)
+            if (member) cancelled.push(reference(cwd, channel, row, member))
+          }
+          const successor = transferContinuousTask(channel, row, owner, reason)
+          return
+        }
+        case 'resume-cancelled': {
+          if (channel.rulesVersion !== continuousRulesVersion) throw new Error('当前频道规则不支持恢复已取消任务')
+          const row = channel.tasks.find(item => item.id === args.taskId)
+          if (!row || row.status !== 'cancelled' || row.cancellation?.by?.kind !== 'user') throw new Error('只有已由用户取消的任务可以显式恢复')
+          if (row.treeRootId && hasCancelledAncestor(channel, row)) throw new Error('请先恢复已取消的上级任务')
+          if (hasLiveChildren(channel, row)) throw new Error('仍有子任务执行中，无法恢复已取消的父任务')
+          const member = activeMembers(channel).find(item => item.id === row.memberId)
+          if (!member) throw new Error('原执行成员已移除，不能恢复原任务')
+          const cancelledAt = row.cancellation.at
+          const cancellation = row.cancellation
+          recordTaskAction(row, 'resume-cancelled', `基于原任务 ${row.id} 显式恢复`)
+          row.answers = [...(row.answers ?? [])]
+          row.pendingQuestionId = cancellation.pendingQuestionId ?? null
+          const treeWait = row.treeRootId && (structuralTask(row) || row.dependsOn.some(id => !channel.tasks.some(item => item.id === id && item.status === 'done'))
+            || channel.tasks.some(item => item.parentId === row.id && item.status !== 'done'))
+          row.status = row.pendingQuestionId ? 'waiting' : treeWait ? 'paused' : 'queued'
+          row.noticeId = null
+          row.at = Date.now()
+          if (!structuralTask(row)) row.contextId = randomUUID()
+          row.contextDeliveredTo = {}
+          row.attempts ??= []
+          row.cancellation = { ...cancellation, resumedAt: Date.now(), resumedBy: { kind: 'user' }, resumeSourceAt: cancelledAt }
+          delete row.error
+          delete row.waitingForChildren
+          if (treeWait && row.kind === 'execution' && channel.tasks.some(item => item.parentId === row.id)) row.waitingForChildren = true
+          return
+        }
+        case 'fork-member': {
+          if (!validChannelId(args.id)) throw new Error('分叉请求标识无效')
+          if (!['idle', 'now'].includes(args.timing)) throw new Error('请选择分叉时机')
+          const sourceSessionId = text(args.sourceSessionId, '来源会话', 256)
+          const requestedName = args.name == null || args.name === '' ? undefined : text(args.name, '成员名', 256)
+          const existingMember = channel.members.find(item => item.id === args.id)
+          if (existingMember && !existingMember.fork) throw new Error('分叉请求标识已用于其他成员')
+          const existing = existingMember?.fork ?? channel.memberForks.find(item => item.id === args.id)
+          if (existing) {
+            if (existing.sourceSessionId !== sourceSessionId || existing.timing !== args.timing
+              || existing.requestedName !== requestedName) throw new Error('分叉请求标识已用于其他会话或设置')
+            return false
+          }
+          const sourceWorkspace = this.workspaceFor(sourceSessionId)
+          const fork = { id: args.id, sessionId: newSessionId(), sourceSessionId, requestedName, timing: args.timing }
+          if (requestedName) rosterName(channel, requestedName)
+          if (fork.timing === 'now') {
+            const cut = await this.captureMemberFork(fork)
+            if (!cut) throw new Error('来源会话仍忙碌，暂时无法读取稳定边界')
+            fork.cut = this.nameMemberFork(channel, fork, cut)
+          } else {
+            const source = await this.sessionQuery.inspectSession(sourceSessionId, session => session.header, signal)
+            if (source.origin === 'subagent' || this.workspaceFor(sourceSessionId).id !== sourceWorkspace.id) throw new Error('来源会话已不可用')
+          }
+          channel.memberForks.push(fork)
+          return
+        }
+        case 'retry-member-fork': {
+          const fork = channel.memberForks.find(item => item.id === args.id)
+          if (!fork) return false
+          if (args.now && !fork.cut) {
+            const capture = { ...fork, timing: 'now' }
+            const cut = await this.captureMemberFork(capture)
+            if (!cut) throw new Error('来源会话仍忙碌，暂时无法立即分叉')
+            fork.cut = this.nameMemberFork(channel, fork, cut)
+            fork.requestedTiming ??= fork.timing
+            fork.timing = 'now'
+          }
+          delete fork.error
+          return
+        }
+        case 'cancel-member-fork': {
+          const fork = channel.memberForks.find(item => item.id === args.id)
+          if (!fork) return false
+          if (fork.cut) throw new Error('分叉位置已保存，副本正在准备。')
+          channel.memberForks = channel.memberForks.filter(item => item.id !== fork.id)
+          this.pendingForks.delete(fork.sessionId)
+          return
+        }
+        case 'rename-member': {
+          const member = activeMembers(channel).find(item => item.id === args.memberId)
+          if (!member) throw new Error('成员已移除')
+          const name = rosterName(channel, args.name, { memberId: member.id })
+          if (name === member.name) return false
+          member.name = name
+          member.titlePending = true
+          return
+        }
+        case 'remove-member': {
+          const member = activeMembers(channel).find(item => item.id === args.memberId)
+          if (!member) return false
+          if (member.id === channel.leaderId) throw new Error('请先指定另一位组长')
+          member.removedAt = Date.now()
+          delete member.titlePending
+          channel.pendingDiscussionContexts = channel.pendingDiscussionContexts.filter(context => context.memberId !== member.id)
+          if (channel.pendingMemberMessages) channel.pendingMemberMessages = channel.pendingMemberMessages.filter(item => item.memberId !== member.id)
+          const reason = '成员已移除'
+          if (channel.rulesVersion === continuousRulesVersion) {
+            for (const discussion of channel.discussions) {
+              if (discussion.status !== 'running' || (discussion.replyMemberId !== member.id
+                && !discussion.participants.some(item => item.id === member.id))) continue
+              const row = channel.tasks.find(item => item.id === discussion.turns.at(-1).taskId)
+              cancelContinuousTask(cwd, channel, row, cancelled, this.turns, reason, { by: 'system', cancellationId: randomUUID() })
+            }
+            for (const row of channel.tasks.filter(item => item.memberId === member.id && !closedStatuses.has(item.status))) {
+              cancelContinuousTask(cwd, channel, row, cancelled, this.turns, reason, { by: 'system', cancellationId: randomUUID() })
+            }
+          } else {
+            for (const row of channel.tasks.filter(item => item.memberId === member.id && !closedStatuses.has(item.status))) {
+              if (row.noticeId) cancelled.push(reference(cwd, channel, row, member))
+              recordTaskAction(row, 'cancel', reason)
+              row.status = 'cancelled'
+              row.noticeId = null
+              delete row.error
+            }
+          }
+          return
+        }
+        case 'cancel':
+        case 'retry': {
+          const row = channel.tasks.find(t => t.id === args.taskId)
+          if (!row || ['done', 'delegated'].includes(row.status)) throw new Error('任务已结束')
+          if (args.op === 'retry' && row.status !== 'paused') throw new Error('只能继续待续任务')
+          if (channel.rulesVersion === continuousRulesVersion) {
+            if (args.op === 'cancel') {
+              if (row.status === 'cancelled') return false
+              const reason = args.reason == null || args.reason === '' ? undefined : text(args.reason, '取消原因', 2000)
+              const cancellationId = args.id == null ? randomUUID() : text(args.id, '取消标识', 80)
+              cancelContinuousTask(cwd, channel, row, cancelled, this.turns, reason, { cancellationId })
+              queueCancellationLeaderNotice(channel, row)
+            } else {
+               if (structuralTask(row)) {
+                 if (row.kind !== 'submission' || row.handoff?.status !== 'failed') throw new Error('请重试具体受阻的子任务')
+                 if (!activeMembers(channel).some(member => member.id === row.recipientId)) throw new Error('接收人已移除，无法重试交接')
+                 row.handoff.status = 'pending'
+                 delete row.error
+                 recordTaskAction(row, 'retry')
+                 return
+               }
+               if (row.treeRootId && (row.waitingForChildren || row.dependsOn.some(id => !channel.tasks.some(item => item.id === id && item.status === 'done')))) {
+                 throw new Error('请先处理未完成的依赖或子任务')
+               }
+               if (row.waitingForChildren && hasLiveChildren(channel, row)) throw new Error('子任务仍在进行，完成后会自动继续')
+               if (row.discussionId) requireDiscussionTurn(channel, row)
+               recordTaskAction(row, 'retry')
+               queueTask(row)
+            }
+            return
+          }
+          if (args.op === 'cancel' && row.noticeId) cancelled.push(reference(cwd, channel, row, channel.members.find(m => m.id === row.memberId)))
+          if (args.op === 'retry') queueTask(row)
+          else {
+            row.status = 'cancelled'
+            row.noticeId = null
+            delete row.error
+          }
+          return
+        }
+        default: throw new Error('未知频道操作')
+      }
+    }, false, uploads.length ? async () => {
+      await this.store.assertUploadChannel(cwd, id)
+      guard()
+    } : guard)
+    if (args.op === 'fork-member' || args.op === 'retry-member-fork') {
+      const fork = state.memberForks.find(item => item.id === args.id)
+      if (fork) this.watchFork(cwd, id, fork)
+    }
+    if (args.op === 'member-options') {
+      const member = state.members.find(item => item.id === args.memberId)
+      this.cachePendingExecutionOptions(cwd, id, state, args.memberId)
+      const memberAgent = member && this.agents.get(member.sessionId)
+      if (memberAgent?.status === 'idle') await this.applyPendingExecutionOptions(memberAgent)
+    }
+    if (args.op === 'remove-member') {
+      this.routeChannel(cwd, state)
+      const member = state.members.find(item => item.id === args.memberId)
+      if (member) this.identities.delete(member.sessionId)
+    }
+    if (args.op === 'rename-member') await this.syncMemberTitle(cwd, id, args.memberId)
+    await this.clearCancelledNotices(cancelled)
+    this.schedule(cwd, state)
+  }
+
+  async clearCancelledNotices(cancelled) {
+    const changedSessions = new Set()
+    for (const ref of cancelled) {
+      this.notices.delete(ref.noticeId)
+      const memberAgent = this.agents.get(ref.sessionId)
+      const entry = this.turns.get(ref.sessionId)
+      const claim = entry?.claims.get(ref.taskId)
+      if (claim?.ref.noticeId === ref.noticeId && !claim.settled) {
+        claim.cancelled = true
+        if (memberAgent === entry.agent && !entry.mixed && entry.claims.size === 1 && !pendingInputs(memberAgent).length
+          && this.agents.turnBoundaryOf(memberAgent.session).openTurnStartSeq === entry.start) {
+          memberAgent.cancel({ kind: 'user' }, { keepInbox: true })
+        }
+      }
+      if (memberAgent?.inbox.remove(ref.noticeId)) changedSessions.add(memberAgent.session)
+    }
+    await Promise.all([...changedSessions].map(session => this.flush(session)))
+  }
+
+  provision(cwd, id) {
+    return this.once(`setup:${cwd}:${id}`, async () => {
+      const state = await this.store.read(cwd, id)
+      const workspace = this.workspaceFor(state.sessionId)
+      if (workspace.path !== cwd) throw new Error('频道锚点与工作区不匹配')
+      const anchor = await this.resolve(state.sessionId)
+      this.assertSession(anchor, state.sessionId, cwd, 'group-channel')
+      this.routeChannel(cwd, state)
+      const titles = this.sessionTitle
+      await this.reserveSession(anchor)
+      if (!state.anchorReady) {
+        const title = `频道 · ${state.name}`
+        const previous = titles?.get(anchor.session)
+        if (titles && previous?.title !== title && (state.anchorReady === false || !previous)) titles.rename(anchor.session, title)
+        await this.flush(anchor.session)
+        await this.store.update(cwd, id, channel => { channel.anchorReady = true })
+      }
+      for (const member of activeMembers(state)) {
+        const preset = member.preset ?? 'group-member'
+        let agent
+        try { agent = await this.resolve(member.sessionId) } catch (error) {
+          if (member.ready || error.code !== 'session/not-found') throw error
+          const created = await this.sessionController.create({ workspaceId: workspace.id, sessionId: member.sessionId, agentPreset: preset })
+          if (created.sessionId !== member.sessionId) throw new Error('成员会话标识冲突')
+          if (created.agentPreset !== undefined && created.agentPreset !== preset) throw new Error('成员会话角色与请求不一致')
+          agent = await this.resolve(member.sessionId)
+        }
+        this.assertSession(agent, member.sessionId, cwd, preset)
+        if (!workspace.sessionIds.includes(member.sessionId)) {
+          // Early v2 created members by cwd, without attaching them to the anchor's workspace.
+          if (this.workspaceRegistry.archivedSessionIds.includes(member.sessionId)
+            || this.workspaceRegistry.list().some(w => w.sessionIds.includes(member.sessionId))) throw new Error('成员会话的工作区归属已改变')
+          await workspace.attachSession(member.sessionId)
+        }
+        if (this.workspaceFor(member.sessionId).id !== workspace.id) throw new Error('成员会话未绑定到频道工作区')
+        await this.ensureMemberExecutionBaseline(cwd, id, member.id, agent)
+        if (!member.ready && (member.provider || member.reasoningEffort)) {
+          const inherited = agent.model.current() ?? this.ctx.agentDefaultModel.currentSelection()
+          const selection = {
+            ...(member.provider ? { provider: member.provider, model: member.model } : inherited),
+            ...(member.reasoningEffort ? { reasoningEffort: member.reasoningEffort } : {}),
+          }
+          if (!selection.provider || !selection.model) throw new Error(`「${member.name}」没有可验证推理等级的模型`)
+          await this.validateModelSelection(selection.provider, selection.model, selection.reasoningEffort)
+          agent.model.select(selection)
+        }
+        if (!member.ready && member.permissionPreset) this.permissionPresets.set(agent.session, member.permissionPreset)
+        await this.adopt(agent)
+        await this.reserveSession(agent)
+        if (!member.ready) {
+          const title = `${state.name} · ${member.name}`
+          if (titles && titles.get(agent.session)?.title !== title) titles.rename(agent.session, title)
+          await this.flush(agent.session)
+          await this.store.update(cwd, id, channel => { channel.members.find(m => m.id === member.id).ready = true })
+        }
+        this.cachePendingExecutionOptions(cwd, id, await this.store.read(cwd, id), member.id)
+        if (agent.status === 'idle') await this.applyPendingExecutionOptions(agent)
+      }
+    })
+  }
+
+  async ensureMemberExecutionBaseline(cwd, id, memberId, agent) {
+    await this.store.update(cwd, id, channel => {
+      const member = channel.members.find(item => item.id === memberId)
+      if (!member || member.inheritedExecutionOptions) return false
+      const selection = agent.model.current() ?? this.ctx.agentDefaultModel.currentSelection()
+      const approvalOverride = agent.session.snapshotEvents()
+        .filter(event => event.type === 'approval/policy').at(-1)?.data.policy
+      const sandboxOverride = this.sandboxPolicy.overrideOf(agent.session)
+      member.inheritedExecutionOptions = {
+        ...(selection?.provider && selection?.model ? { provider: selection.provider, model: selection.model } : {}),
+        ...(selection?.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
+        permissionPreset: this.permissionPresets.current(agent.session),
+        sandboxMode: sandboxOverride ?? this.shell.sandboxMode,
+        approvalPolicy: approvalOverride ?? this.approval.config.policy ?? 'ask',
+      }
+      member.executionOptions ??= {}
+      member.executionOptionsState ??= { status: 'saved' }
+    })
+  }
+
+  async assertWorkspaceDirectory(cwd) {
+    const canonical = await realpath(cwd)
+    if (relative(canonical, cwd) !== '' || !(await stat(canonical)).isDirectory()) {
+      throw new Error('频道工作区必须是仍然存在的真实目录')
+    }
+  }
+
+  async validateModelSelection(provider, model, reasoningEffort, signal) {
+    if (!this.llm.listProviders().some(item => item.id === provider)) {
+      throw new Error(`模型提供方「${provider}」不可用`)
+    }
+    return this.llm.resolveCallConfig({ provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }, signal)
+  }
+
+  cachePendingExecutionOptions(cwd, id, channel, memberId) {
+    const member = channel.members.find(item => item.id === memberId)
+    if (!member || member.removedAt || member.executionOptionsState?.status !== 'pending') return
+    const savedAt = member.executionOptionsState.savedAt
+    const existing = this.pendingExecutionOptions.get(member.sessionId)
+    if (existing?.channelId === id && existing.savedAt > savedAt) return
+    this.pendingExecutionOptions.set(member.sessionId, {
+      cwd, channelId: id, memberId, options: { ...(member.executionOptions ?? {}) },
+      baseline: { ...(member.inheritedExecutionOptions ?? {}) },
+      savedAt,
+      current: {
+        ...(member.provider && member.model ? { provider: member.provider, model: member.model } : {}),
+        ...(member.reasoningEffort ? { reasoningEffort: member.reasoningEffort } : {}),
+        ...(member.permissionPreset ? { permissionPreset: member.permissionPreset } : {}),
+      },
+    })
+  }
+
+  async applyPendingExecutionOptions(agent) {
+    const pending = this.pendingExecutionOptions.get(agent.id)
+    if (!pending || this.closed) return
+    const turn = this.agents.turnBoundaryOf(agent.session).lastTurn + 1
+    const application = `${turn}:${pending.savedAt}`
+    if (this.appliedExecutionTurns.get(agent.id) === application) return
+    this.appliedExecutionTurns.set(agent.id, application)
+    const baseline = pending.baseline
+    const options = pending.options
+    const current = pending.current
+    const provider = options.provider === null ? baseline.provider : options.provider ?? current.provider ?? baseline.provider
+    const model = options.model === null ? baseline.model : options.model ?? current.model ?? baseline.model
+    const reasoningEffort = options.reasoningEffortMode === 'model-default' ? undefined
+      : options.reasoningEffort === null ? baseline.reasoningEffort
+        : options.reasoningEffort ?? current.reasoningEffort ?? baseline.reasoningEffort
+    const modelOptionsChanged = Object.hasOwn(options, 'provider') || Object.hasOwn(options, 'model')
+      || Object.hasOwn(options, 'reasoningEffort')
+    try {
+      if (modelOptionsChanged && provider && model) {
+        const selection = { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+        agent.model.select(selection)
+      }
+      if (Object.hasOwn(options, 'permissionPreset')) {
+        const permission = options.permissionPreset === null ? baseline.permissionPreset : options.permissionPreset
+        if (permission === 'custom') {
+          if (baseline.sandboxMode) agent.session.append('sandbox/mode', { mode: baseline.sandboxMode })
+          if (baseline.approvalPolicy) agent.session.append('approval/policy', { policy: baseline.approvalPolicy })
+        } else if (permission) this.permissionPresets.set(agent.session, permission)
+      }
+      if (this.pendingExecutionOptions.get(agent.id) === pending) this.pendingExecutionOptions.delete(agent.id)
+      await this.flush(agent.session)
+      await this.store.update(pending.cwd, pending.channelId, channel => {
+        const member = channel.members.find(item => item.id === pending.memberId)
+        if (!member || member.executionOptionsState?.status !== 'pending'
+          || member.executionOptionsState.savedAt !== pending.savedAt) return false
+        if (options.provider === null) {
+          delete member.provider
+          delete member.model
+        } else if (typeof options.provider === 'string' && typeof options.model === 'string') {
+          member.provider = provider
+          member.model = model
+        }
+        if (options.reasoningEffortMode === 'model-default' || options.reasoningEffort === null) {
+          delete member.reasoningEffort
+        } else if (typeof options.reasoningEffort === 'string') {
+          member.reasoningEffort = options.reasoningEffort
+        }
+        if (options.permissionPreset === null) delete member.permissionPreset
+        else if (typeof options.permissionPreset === 'string') member.permissionPreset = options.permissionPreset
+        delete member.executionOptions
+        member.executionOptionsState = { status: 'applied', savedAt: member.executionOptionsState.savedAt, appliedAt: Date.now() }
+      })
+    } catch (error) {
+      if (this.pendingExecutionOptions.get(agent.id) === pending) this.pendingExecutionOptions.delete(agent.id)
+      this.store.update(pending.cwd, pending.channelId, channel => {
+        const member = channel.members.find(item => item.id === pending.memberId)
+        if (!member || member.executionOptionsState?.status !== 'pending'
+          || member.executionOptionsState.savedAt !== pending.savedAt) return false
+        member.executionOptionsState = {
+          status: 'error', savedAt: member.executionOptionsState.savedAt,
+          error: error.message ?? String(error), at: Date.now(),
+        }
+      }).catch(report)
+      report(error)
+    }
+  }
+
+  async recover(cwd) {
+    let entries
+    try { entries = await readdir(join(cwd, '.dsh-group', 'channels')) } catch (error) { if (error.code === 'ENOENT') return; throw error }
+    for (const file of entries) {
+      const id = file.replace(/\.json$/, '')
+      if (!file.endsWith('.json') || !validChannelId(id) || this.closed) continue
+      try {
+        await this.provision(cwd, id)
+        const state = await this.store.update(cwd, id, advanceTaskTrees)
+        for (const member of state.members) {
+          if (member.titlePending && !member.removedAt) await this.syncMemberTitle(cwd, id, member.id)
+        }
+        const leader = activeMembers(state).find(member => member.id === state.leaderId)
+        if (leader && state.leaderNotices?.some(notice => ['queued', 'delivering', 'delivered'].includes(notice.status))) {
+          await this.recoverLeaderNotices(cwd, id, leader)
+        }
+        for (const member of state.members) {
+          if (state.tasks.some(t => t.memberId === member.id)) await this.recoverMember(cwd, id, member)
+        }
+        for (const fork of state.memberForks) this.watchFork(cwd, id, fork)
+        this.readyChannels.add(state.sessionId)
+        this.schedule(cwd, await this.store.read(cwd, id))
+      } catch (error) { report(error) }
+    }
+  }
+
+  async recoverMember(cwd, id, member) {
+    const agent = await this.resolve(member.sessionId)
+    this.assertSession(agent, member.sessionId, cwd, member.preset ?? 'group-member')
+    await this.store.update(cwd, id, async channel => {
+      const history = deliveryHistory(agent.session)
+      let changed = false
+      for (const row of channel.tasks.filter(t => t.memberId === member.id)) {
+        if (syncReceipts(channel, row, member, agent.session, history)) changed = true
+        if (row.status !== 'delivering') continue
+        const ref = reference(cwd, channel, row, member)
+        const existing = this.notices.get(ref.noticeId)
+        if (existing?.sessionId === agent.id && existing.taskId === row.id) continue
+        const attempt = history.notices.get(ref.noticeId)
+        const receipt = row.receipts.find(r => r.noticeId === ref.noticeId)
+        if (!receipt && attempt?.status === 'pending' && matchesNotice(attempt.input, ref)) {
+          this.notices.set(ref.noticeId, ref)
+          continue
+        }
+        const requeue = !receipt && (!attempt || attempt.status === 'claimed')
+        const reason = attempt?.status === 'discarded' ? '通知已撤回' : '执行已中断，可检查产出后继续'
+        if (channel.rulesVersion === continuousRulesVersion) {
+          const turn = receipt?.turn ?? attempt?.turn
+          interruptDelivery(channel, row, reason, { requeue, turn })
+        } else {
+          row.status = requeue ? 'queued' : 'paused'
+          row.noticeId = null
+          if (!requeue) row.error = reason
+        }
+        changed = true
+      }
+      if (!member.removedAt) {
+        // Reconcile saved replies from older plugins and previously interrupted deliveries.
+        // A visible context keeps the real author and never needs to start a model turn.
+        const ownTasks = channel.tasks.filter(row => row.memberId === member.id)
+        const byId = new Map(ownTasks.map(row => [row.id, row]))
+        const byReply = new Map(ownTasks.flatMap(row => [row.resultId, row.questionId]
+          .filter(Boolean).map(id => [id, row])))
+        const present = new Set(agent.session.snapshotEvents()
+          .filter(event => event.type === 'user/message' && isChannelContext(event.data.source))
+          .map(event => event.data.id))
+        const queueMissing = (row, entry, stage) => {
+          if (row && !present.has(memberEntryId(entry, member.id))) {
+            changed = queueMemberEntry(channel, row, entry, member.id, stage) || changed
+          }
+        }
+        for (const entry of channel.messages) {
+          if ((entry.kind === 'result' || entry.kind === 'question') && entry.author?.id === member.id) {
+            queueMissing(byId.get(entry.taskId) ?? byReply.get(entry.id), entry, entry.kind)
+          }
+        }
+        for (const row of ownTasks) {
+          if (row.internalResult?.author?.id === member.id) queueMissing(row, row.internalResult, 'internal-result')
+        }
+      }
+      // Also clean up a crash between committing a cancellation and removing
+      // its queued input. Only touch notices addressed to this channel/member.
+      let removed = false
+      for (const input of pendingInputs(agent)) {
+        if (input.source.kind === wakeKind || input.source.kind === cancellationKind && input.source.form === 'wake') {
+          removed = agent.inbox.remove(input.id) || removed
+          continue
+        }
+        if (input.source.kind !== noticeKind || input.source.channelId !== id) continue
+        const row = channel.tasks.find(t => t.id === input.source.taskId && t.memberId === member.id)
+        if (!row || (row.status === 'delivering' && row.noticeId === input.id)) continue
+        this.notices.delete(input.id)
+        removed = agent.inbox.remove(input.id) || removed
+      }
+      if (changed || removed) await this.flush(agent.session)
+      return changed
+    })
+    if (!member.removedAt) await this.wakePending(agent)
+    // Reconciliation may have removed the only notice from a still-blank session.
+    if (!member.removedAt && this.agents.turnBoundaryOf(agent.session).lastTurn === 0) await this.reserveSession(agent)
+  }
+
+  async recoverLeaderNotices(cwd, channelId, member) {
+    const agent = await this.resolve(member.sessionId)
+    let removed = false
+    await this.store.update(cwd, channelId, channel => {
+      const history = deliveryHistory(agent.session)
+      const queuedIds = new Set(pendingInputs(agent)
+        .filter(input => input.source.kind === leaderNoticeKind && input.source.channelId === channelId)
+        .map(input => input.id))
+      let changed = false
+      for (const notice of channel.leaderNotices ?? []) {
+        const observed = history.leaderNotices.get(notice.id)
+        const alreadyLogged = observed?.status === 'claimed' && observed.logged
+        if (queuedIds.has(notice.id) && (['delivered', 'resolved'].includes(notice.status) || alreadyLogged)) {
+          removed = agent.inbox.remove(notice.id) || removed
+        }
+        if (alreadyLogged && notice.status !== 'delivered' && notice.status !== 'resolved') {
+          notice.status = 'delivered'
+          notice.deliveredAt ??= Date.now()
+          changed = true
+        } else if (observed?.status === 'claimed' && !observed.logged && ['delivering', 'delivered'].includes(notice.status)) {
+          notice.status = 'queued'
+          changed = true
+        } else if (observed?.status === 'discarded' && ['delivering', 'delivered'].includes(notice.status)) {
+          notice.status = 'queued'
+          changed = true
+        } else if (notice.status === 'delivering' && !queuedIds.has(notice.id) && !observed) {
+          notice.status = 'queued'
+          changed = true
+        }
+      }
+      return changed
+    })
+    if (removed) await this.flush(agent.session)
+  }
+
+  async wakePending(agent) {
+    if (this.closed || agent.status !== 'idle' || this.agents.get(agent.id) !== agent) return
+    const route = this.routes.get(agent.id)
+    if (!route?.memberId || route.removed) return
+    const channel = await this.store.read(route.cwd, route.channelId)
+    const member = activeMembers(channel).find(candidate => candidate.id === route.memberId && candidate.sessionId === agent.id)
+    if (!member || this.closed || this.agents.get(agent.id) !== agent || agent.status !== 'idle') return
+    if (!pendingInputs(agent).some(input => {
+      const ref = this.notices.get(input.id)
+      const row = channel.tasks.find(task => task.id === ref?.taskId)
+      return ref?.sessionId === agent.id && ref.memberId === member.id && matchesNotice(input, ref)
+        && row?.status === 'delivering' && row.noticeId === input.id
+    })) return
+    wake(agent)
+    await this.flush(agent.session)
+  }
+
+  schedule(cwd, channel, memberId) {
+    if (this.closed) return
+    const continuous = channel.rulesVersion === continuousRulesVersion
+    if (continuous && !this.readyChannels.has(channel.sessionId)) return
+    for (const member of activeMembers(channel)) {
+      if (!member.ready || (memberId && member.id !== memberId)) continue
+      const queued = channel.tasks.some(t => t.memberId === member.id && t.status === 'queued')
+      const pendingContext = channel.pendingMemberMessages?.some(item => item.memberId === member.id)
+        || continuous && channel.pendingDiscussionContexts.some(item => item.memberId === member.id)
+      const pendingLeaderNotice = member.id === channel.leaderId && channel.leaderNotices?.some(item => ['queued', 'delivering'].includes(item.status))
+      const needsTaskContext = continuous && channel.tasks.some(item => needsContext(channel, item, member.id))
+      const needsRulesContext = continuous && !channel.rulesContextIds?.[member.id]?.[(channel.rulesRevision ?? 1)]
+      const handoffs = continuous && pendingHandoffs(channel, member.id).length
+      if (!queued && !pendingContext && !pendingLeaderNotice && !needsTaskContext && !needsRulesContext && !handoffs && !member.fork?.pendingChannelHistory) continue
+      const key = `send:${member.sessionId}`
+      const current = this.running.get(key)
+      // A post may commit just as the previous sender drains. Check the new
+      // generation after that sender releases its slot.
+      if (current) this.runDetached(() => current.then(() => this.store.read(cwd, channel.id))
+        .then(state => this.schedule(cwd, state, member.id)))
+      else this.runDetached(() => this.once(key, async () => {
+        if (this.closed) return
+        await this.syncMemberContexts(cwd, channel.id, member)
+        if (handoffs) await this.openFirstHandoffTurn(cwd, channel.id, member)
+        if (member.id === channel.leaderId) while (!this.closed && await this.deliverLeaderNotices(cwd, channel.id, member)) { /* 按创建顺序唤醒组长 */ }
+        while (!this.closed && await this.deliver(cwd, channel.id, member, continuous)) { /* 按频道任务顺序投递 */ }
+      }))
+    }
+  }
+
+  async syncMemberContexts(cwd, channelId, member) {
+    const agent = await this.resolve(member.sessionId)
+    if (agent.status !== 'idle' || !hasSystemHead(agent.session)) return
+    let handoffs
+    const state = await this.store.update(cwd, channelId, async channel => {
+      handoffs = pendingHandoffs(channel, member.id)
+      return this.syncChannelContexts(channel, member, agent)
+    })
+    if (handoffs.some(row => row.handoff.status === 'delivered')) this.schedule(cwd, state)
+  }
+
+  async openFirstHandoffTurn(cwd, id, member) {
+    const agent = this.agents.get(member.sessionId)
+    if (!agent || agent.status !== 'idle' || hasSystemHead(agent.session) || this.closed) return
+    let sent
+    await this.store.update(cwd, id, async channel => {
+      const submission = pendingHandoffs(channel, member.id)[0]
+      if (!submission || agent.status !== 'idle' || hasSystemHead(agent.session) || this.closed || this.agents.get(agent.id) !== agent) return false
+      sent = submission.handoff.id
+      if (pendingInputs(agent).some(input => input.id === sent)) wake(agent)
+      else agent.followup(handoffMessage(channel, submission, member))
+      await this.flush(agent.session)
+      return false
+    })
+    if (!sent) return
+    await agent.whenIdle()
+    await this.syncMemberContexts(cwd, id, member)
+    if (this.closed || agent.status !== 'idle') return
+    await this.store.update(cwd, id, channel => {
+      const row = pendingHandoffs(channel, member.id).find(item => item.handoff.id === sent)
+      if (!row) return false
+      row.handoff.status = 'failed'
+      row.error = '内部交接未写入接收人会话，可重试交接'
+    })
+  }
+
+  async pendingMemberContexts(channel, member, session) {
+    const continuous = channel.rulesVersion === continuousRulesVersion
+    const forkHistory = member.fork?.pendingChannelHistory
+    const tasks = continuous ? channel.tasks.filter(row => needsContext(channel, row, member.id)) : []
+    const discussions = continuous ? channel.pendingDiscussionContexts.filter(item => item.memberId === member.id) : []
+    const entries = (channel.pendingMemberMessages ?? []).filter(item => item.memberId === member.id)
+    const handoffs = continuous ? pendingHandoffs(channel, member.id) : []
+    const currentRevision = channel.rulesRevision ?? 1
+    const revision = continuous && !channel.rulesContextIds?.[member.id]?.[currentRevision] ? currentRevision : undefined
+    if (!tasks.length && !discussions.length && !entries.length && !handoffs.length && revision === undefined && !forkHistory) {
+      return { tasks, discussions, entries, handoffs, inputs: [] }
+    }
+    const present = new Set(session.snapshotEvents()
+      .filter(event => event.type === 'user/message' && isChannelContext(event.data.source))
+      .map(event => event.data.id))
+    const inputs = []
+    if (forkHistory) {
+      // 空白来源的公开历史也由宿主在首轮接纳，避免在种子中提前写表面消息。
+      const source = await this.store.read(forkHistory.cwd, forkHistory.id)
+      for (const entry of source.messages.slice(0, forkHistory.count)) {
+        const id = `group-fork-history-${member.id}-${entry.id}`
+        if (!present.has(id)) inputs.push(forkHistoryMessage(source, entry, id))
+      }
+    }
+    for (const row of tasks) {
+      if (!present.has(row.contextId)) inputs.push(taskContextMessage(channel, row, member))
+    }
+    if (revision !== undefined && !present.has(`group-rules-${channel.id}-${revision}`)) inputs.push(channelRulesMessage(channel, revision))
+    for (const item of discussions) {
+      if (present.has(item.id)) continue
+      const discussion = channel.discussions.find(record => record.id === item.discussionId)
+      const body = item.stage === 'start' ? null : await this.store.readDiscussionTurn(channel.cwd, channel.id, discussion.turns[item.discussionTurn - 1].contentId)
+      inputs.push(discussionContextInput(channel, discussion, item, member, body))
+    }
+    for (const item of entries) {
+      if (!present.has(item.id)) inputs.push(taskEntryContext(channel, item, member))
+    }
+    for (const row of handoffs) {
+      if (!present.has(row.handoff.id)) inputs.push(handoffMessage(channel, row, member))
+    }
+    return { tasks, discussions, entries, handoffs, revision, forkHistory, inputs }
+  }
+
+  async syncChannelContexts(channel, member, agent) {
+    const currentMember = activeMembers(channel).find(item => item.id === member.id && item.sessionId === agent.id)
+    if (!currentMember || agent.status !== 'idle' || this.closed || this.agents.get(agent.id) !== agent || !hasSystemHead(agent.session)) return false
+    const { tasks, discussions, entries, handoffs, revision, forkHistory, inputs } = await this.pendingMemberContexts(channel, currentMember, agent.session)
+    if (this.closed || this.agents.get(agent.id) !== agent || agent.status !== 'idle') return false
+    if (!tasks.length && !discussions.length && !entries.length && !handoffs.length && revision === undefined && !forkHistory) return false
+    if (inputs.length) agent.session.append(inputs.map(input => ['user/message', input, { surfaceOp: 'append' }]))
+    await this.flush(agent.session)
+    for (const row of tasks) {
+      row.contextDeliveredTo ??= {}
+      row.contextDeliveredTo[member.id] = true
+    }
+    if (revision !== undefined) {
+      channel.rulesContextIds ??= {}
+      channel.rulesContextIds[member.id] ??= {}
+      channel.rulesContextIds[member.id][revision] = true
+      currentMember.rulesRevisionSeen = revision
+    }
+    if (discussions.length) channel.pendingDiscussionContexts = channel.pendingDiscussionContexts.filter(item => item.memberId !== member.id)
+    if (entries.length) channel.pendingMemberMessages = channel.pendingMemberMessages.filter(item => item.memberId !== member.id)
+    for (const row of handoffs) {
+      row.handoff.status = 'delivered'
+      row.handoff.deliveredAt = Date.now()
+      row.status = 'done'
+      delete row.error
+    }
+    if (forkHistory) delete currentMember.fork.pendingChannelHistory
+    return true
+  }
+
+  async deliverLeaderNotices(cwd, channelId, member) {
+    if (this.closed || this.agents.get(member.sessionId)?.status !== 'idle') return false
+    const agent = await this.resolve(member.sessionId)
+    if (agent.status !== 'idle' || this.deliveringLeaderNotices.has(member.sessionId)) return false
+    const deliveryKey = member.sessionId
+    this.deliveringLeaderNotices.add(deliveryKey)
+    let delivered = false
+    try {
+      await this.store.update(cwd, channelId, async channel => {
+        const notice = channel.leaderNotices?.find(item => ['queued', 'delivering'].includes(item.status))
+        if (!notice || member.id !== channel.leaderId || this.closed || agent.status !== 'idle') return false
+        const contextsSaved = await this.syncChannelContexts(channel, member, agent)
+        if (this.closed || this.agents.get(agent.id) !== agent || agent.status !== 'idle') return contextsSaved
+        const history = deliveryHistory(agent.session).leaderNotices.get(notice.id)
+        const queued = pendingInputs(agent).find(input => input.id === notice.id && input.source.kind === leaderNoticeKind)
+        if (history?.status === 'claimed' && history.logged) {
+          notice.status = 'delivered'
+          notice.deliveredAt ??= Date.now()
+          delivered = true
+          return
+        }
+        notice.status = 'delivering'
+        if (queued) {
+          if (notice.type === 'blocked') {
+            const row = channel.tasks.find(item => item.id === notice.taskId)
+            if (!row || row.status === 'cancelled' || row.status === 'done') {
+              notice.status = 'delivered'
+              notice.resolvedAt = Date.now()
+              delivered = true
+              return
+            }
+            const ref = {
+              cwd, anchorId: channel.sessionId, channelId, taskId: row.id,
+              memberId: member.id, sessionId: member.sessionId, noticeId: notice.id,
+              leaderNoticeId: notice.id, preset: member.preset ?? 'group-member', rulesVersion: channel.rulesVersion,
+            }
+            this.notices.set(notice.id, ref)
+          }
+          wake(agent)
+        } else {
+          const input = leaderNoticeMessage(channel, notice)
+          if (notice.type === 'blocked') {
+            const row = channel.tasks.find(item => item.id === notice.taskId)
+            if (!row || row.status === 'cancelled' || row.status === 'done') {
+              notice.status = 'delivered'
+              notice.resolvedAt = Date.now()
+              delivered = true
+              return
+            }
+            const ref = {
+              cwd, anchorId: channel.sessionId, channelId, taskId: row.id,
+              memberId: member.id, sessionId: member.sessionId, noticeId: notice.id,
+              leaderNoticeId: notice.id, preset: member.preset ?? 'group-member', rulesVersion: channel.rulesVersion,
+            }
+            this.notices.set(notice.id, ref)
+          }
+          agent.followup(input)
+        }
+        delivered = true
+        await this.flush(agent.session)
+      })
+      if (delivered && agent.status !== 'idle') await agent.whenIdle()
+      return delivered
+    } finally {
+      this.deliveringLeaderNotices.delete(deliveryKey)
+    }
+  }
+
+  async deliver(cwd, channelId, member, continuous) {
+    if (continuous && this.agents.get(member.sessionId)?.status === 'running') return false
+    let ref, notice, continueDraining = true
+    await this.store.update(cwd, channelId, channel => {
+      const row = channel.tasks.find(t => t.memberId === member.id && t.status === 'queued' && !structuralTask(t))
+      const activeMember = activeMembers(channel).find(candidate => candidate.id === member.id && candidate.sessionId === member.sessionId)
+      if (!row || !activeMember || this.closed) return false
+      if (continuous && (this.agents.get(member.sessionId)?.status === 'running'
+        || channel.tasks.some(t => t.memberId === member.id && t.status === 'delivering'))) return false
+      const source = { kind: noticeKind, form: 'notice', channelId, memberId: member.id, sessionId: member.sessionId, taskId: row.id }
+      if (continuous) Object.assign(source, receiptFields(channel, row, member), { summary: `${row.assignedBy.name} 交办给 ${member.name}` })
+      notice = createUserMessage({
+        source,
+        content: [{ type: 'text', text: noticeBody(row.id) }],
+      })
+      row.status = 'delivering'
+      row.noticeId = notice.id
+      if (continuous) row.attempts.push({ noticeId: notice.id, memberId: member.id, sessionId: member.sessionId, status: 'delivering', at: Date.now() })
+      ref = reference(cwd, channel, row, member)
+    })
+    if (!ref) return false
+    try {
+      const agent = await this.resolve(member.sessionId)
+      await this.adopt(agent)
+      await this.store.update(cwd, channelId, async channel => {
+        if (this.closed) return false
+        if (!activeMembers(channel).some(candidate => candidate.id === member.id && candidate.sessionId === member.sessionId)) return false
+        const row = channel.tasks.find(t => t.id === ref.taskId && t.status === 'delivering' && t.noticeId === ref.noticeId)
+        if (!row) return false
+        const preset = member.preset ?? 'group-member'
+        this.assertSession(agent, member.sessionId, cwd, preset)
+        if (this.workspaceFor(agent.id).id !== this.workspaceFor(channel.sessionId).id) throw new Error('成员工作区已改变')
+        const contextsSaved = continuous && await this.syncChannelContexts(channel, member, agent)
+        if (this.closed) return contextsSaved
+        if (this.agents.get(agent.id) !== agent) return contextsSaved
+        this.assertSession(agent, member.sessionId, cwd, preset)
+        if (continuous && agent.status !== 'idle') {
+          interruptDelivery(channel, row, '成员忙碌，等待空闲', { requeue: true })
+          continueDraining = false
+          return true
+        }
+        this.notices.set(notice.id, ref)
+        agent.followup(notice)
+        await this.flush(agent.session)
+        return contextsSaved
+      })
+    } catch (error) {
+      await this.park(ref, error.message)
+    }
+    return continueDraining
+  }
+
+  claimed({ agent, message: input, turn }) {
+    const route = this.routes.get(agent.id)
+    if (this.closed || !route?.memberId || route.removed || this.agents.get(agent.id) !== agent) return
+    const boundary = this.agents.turnBoundaryOf(agent.session)
+    if (boundary.openTurnStartSeq == null || boundary.lastTurn !== turn) return
+    let entry = this.turns.get(agent.id)
+    if (!entry || entry.agent !== agent || entry.start !== boundary.openTurnStartSeq) {
+      // This service joined an already-open turn and did not observe its inputs.
+      entry = newTurn(agent, turn, boundary.openTurnStartSeq, true)
+      this.turns.set(agent.id, entry)
+    }
+    const ref = this.notices.get(input.id)
+    if (ref?.sessionId === agent.id && ref.memberId === route.memberId && ref.channelId === route.channelId && matchesNotice(input, ref)) {
+      const previous = entry.claims.get(ref.taskId)
+      if (!previous) {
+        entry.claims.set(ref.taskId, { ref, input, read: false, settled: false, cancelled: false })
+        entry.concluded = false
+      } else if (previous.ref !== ref) entry.mixed = true
+      return
+    }
+    if (ref?.sessionId === agent.id) this.park(ref, '领取的通知与发送记录不匹配').catch(report)
+    if (!isRuntimeInput(input)) entry.mixed = true
+  }
+
+  sessionEvent(session, event) {
+    if (event.type === 'user/message' && event.data.source.kind === leaderNoticeKind) {
+      const route = this.routes.get(session.id)
+      if (route?.memberId && route.channelId === event.data.source.channelId) {
+        this.store.update(route.cwd, route.channelId, channel => {
+          const notice = channel.leaderNotices?.find(item => item.id === event.data.id)
+          if (!notice || notice.status === 'delivered') return false
+          notice.status = 'delivered'
+          notice.deliveredAt = Date.now()
+        }).catch(report)
+      }
+      return
+    }
+    if (event.type === 'turn/start') {
+      const agent = this.agents.get(session.id)
+      const route = this.routes.get(session.id)
+      if (!this.closed && route?.memberId && !route.removed && agent?.session === session) {
+        this.turns.set(agent.id, newTurn(agent, event.data.turn, event.seq))
+      }
+      return
+    }
+    const entry = this.turns.get(session.id)
+    if (!entry || entry.agent.session !== session) return
+    const { data } = event
+    if (event.type === 'turn/end' && data.turn === entry.turn) {
+      this.end(entry, data.reason?.kind)
+    }
+    else if (event.type === 'tool/call' && data.turn === entry.turn) entry.calls.set(data.callId, data.name)
+    else if (event.type === 'tool/result' && data.turn === entry.turn) entry.calls.delete(data.message.toolCallId)
+    else if (event.type === 'user/message') {
+      if (data.source.kind === receiptKind || isRuntimeInput(data)) return
+      const claim = entry.claims.get(data.source.taskId)
+      if (!claim || !matchesNotice(data, claim.ref)) entry.mixed = true
+    }
+  }
+
+  current(agent) {
+    if (!agent) return null
+    const entry = this.turns.get(agent.id)
+    if (this.closed || !entry || entry.agent !== agent || entry.mixed || !entry.claims.size || this.agents.get(agent.id) !== agent) return null
+    if (![...entry.claims.values()].some(c => !c.cancelled && this.notices.get(c.ref.noticeId) === c.ref)) return null
+    const boundary = this.agents.turnBoundaryOf(agent.session)
+    return boundary.openTurnStartSeq === entry.start && boundary.lastTurn === entry.turn ? entry : null
+  }
+
+  async park(ref, reason, { requeue = false, turn } = {}) {
+    this.notices.delete(ref.noticeId)
+    const agent = this.agents.get(ref.sessionId)
+    let needsFlush = agent?.inbox.remove(ref.noticeId)
+    const channel = await this.store.update(ref.cwd, ref.channelId, async state => {
+      const row = state.tasks.find(t => t.id === ref.taskId)
+      if (!row || row.status !== 'delivering' || row.noticeId !== ref.noticeId) return false
+      if (agent && this.agents.get(agent.id) === agent) {
+        const member = state.members.find(m => m.id === ref.memberId && m.sessionId === agent.id)
+        const history = deliveryHistory(agent.session)
+        turn ??= history.notices.get(ref.noticeId)?.turn
+        if (member && syncReceipts(state, row, member, agent.session, history)) {
+          if (state.rulesVersion === continuousRulesVersion) needsFlush = true
+          else await this.flush(agent.session)
+        }
+      }
+      const unread = !row.receipts.some(r => r.noticeId === ref.noticeId)
+      const shouldRequeue = Boolean(requeue && agent && unread)
+      const waitingOnChildren = hasLiveChildren(state, row)
+      if (state.rulesVersion === continuousRulesVersion) {
+        interruptDelivery(state, row, reason, { requeue: shouldRequeue, turn })
+        const autoNeedsLeader = state.mode === 'auto' && !shouldRequeue && !waitingOnChildren
+          && reason.startsWith('本轮结束（')
+        if (!row.treeRootId && !shouldRequeue && (!unread || autoNeedsLeader) && !waitingOnChildren && row.status === 'paused'
+          && !reason.includes('混合输入') && !reason.includes('通知已撤回或修改')) {
+          if (state.mode === 'ask') {
+            const plan = replyPlan(state, row)
+            if (!plan || isPublicReply(plan, row)) queueBlockedQuestion(state, row, reason)
+          }
+          else queueBlockedLeaderNotice(state, row, reason, ref.noticeId)
+        }
+      } else {
+        row.status = shouldRequeue ? 'queued' : 'paused'
+        row.noticeId = null
+        if (row.status === 'paused') row.error = reason
+      }
+    })
+    if (needsFlush) await this.flush(agent.session)
+    this.schedule(ref.cwd, channel)
+  }
+
+  end(entry, reason) {
+    this.turns.delete(entry.agent.id)
+    for (const claim of entry.claims.values()) {
+      if (claim.settled || claim.cancelled) this.notices.delete(claim.ref.noticeId)
+      else this.park(claim.ref, entry.mixed ? '混合输入，本次执行已中断' : `本轮结束（${reason}），尚未提交频道结果`, {
+        // Retry an unread notice displaced by private input. In a dedicated
+        // channel turn, a model that ignores the notice must not be woken in a loop.
+        requeue: !claim.read && (entry.mixed || claim.ref.rulesVersion !== continuousRulesVersion), turn: entry.turn,
+      }).catch(report)
+    }
+  }
+
+  async readContinuousTask(channel, row, member, receipt, { full = false } = {}) {
+    if (row.treeRootId) {
+      const root = channel.tasks.find(task => task.id === row.treeRootId)
+      const details = readResult(channel, row, member, receipt, { full })
+      const tree = { kind: row.kind, rootId: root.id, parentId: row.parentId, goal: root.goal, intent: root.intent, dependsOn: row.dependsOn }
+      const trim = result => full ? result : { ...result, text: result.text.slice(0, 1200), truncated: result.text.length > 1200 }
+      if (row.kind === 'discussion') {
+        const discussion = channel.tasks.find(task => task.id === row.parentId)
+        const previous = discussion.turns.filter(turn => turn.number < (row.planningTurn ?? Infinity))
+        tree.planning = { stage: row.planningStage, turn: row.planningTurn ?? null, participantIds: discussion.participantIds,
+          previous: previous.map(turn => ({ ...turn, result: trim(channel.tasks.find(task => task.id === turn.taskId).internalResult) })) }
+      }
+      if (row.kind === 'report') {
+        const submission = channel.tasks.find(task => task.id === row.submissionId)
+        tree.handoff = { id: submission.handoff.id, submissionId: submission.id, recipientId: submission.recipientId,
+          results: handoffResults(channel, submission).map(trim) }
+      }
+      if (row.kind === 'execution') {
+        const evidence = channel.tasks.filter(task => task.parentId === row.id || row.dependsOn.includes(task.id))
+        tree.inputs = evidence.filter(task => task.internalResult)
+          .map(task => ({ taskId: task.id, goal: task.goal, ...trim(task.internalResult), ...fileContext(channel, task.internalResult) }))
+        details.canSummarize = evidence.every(task => task.status === 'done' && task.internalResult)
+      }
+      const guidance = {
+        speech: '按点名顺序提出分工、依赖和交付范围建议。只用 channel_result 保存发言。',
+        confirm: '可参考 members 中的个人介绍选择执行人。用 channel_plan 书面确认交付、执行人和依赖。用户只说交给某人时设置 recipient_id；明确要求公开汇报才设置 reporter_id。若用户未指定接收人，默认协调人汇报。',
+        execution: '执行本节点，可以用 channel_assign 拆分子任务。用 channel_result 提交内部结论和成果文件。',
+        report: '核对已交接的两类材料（原需求和子任务结论），用 channel_result 公开一次正式汇报并按需附文件。',
+      }
+      return { ...details, tree, canPublish: row.kind === 'report', guidance: guidance[row.planningStage ?? row.kind] }
+    }
+    const plan = replyPlan(channel, row)
+    if (row.discussionId) {
+      const { discussion, turn } = requireDiscussionTurn(channel, row)
+      const previous = await Promise.all(discussion.turns.slice(0, -1).map(async item => {
+        const body = await this.store.readDiscussionTurn(channel.cwd, channel.id, item.contentId)
+        return {
+          turn: item.number, speaker: discussion.participants.find(person => person.id === item.memberId),
+          text: full ? body : body.slice(0, 1200), truncated: !full && body.length > 1200,
+        }
+      }))
+      return {
+        ...taskDetails(channel, row, member, receipt, { full }), ...fileContext(channel, originalRequest(channel, row)),
+        rulesVersion: continuousRulesVersion,
+        discussion: { id: discussion.id, taskId: discussion.taskId, topic: discussion.topic, participants: discussion.participants,
+          turn: turn.number, turns: discussion.turns, previous, replyMemberId: discussion.replyMemberId ?? null },
+        guidance: `${row.instruction} 只根据本讨论的交办和双方发言处理。请用 channel_result 提交本棒内容。`,
+      }
+    }
+    const children = channel.tasks.filter(child => child.parentId === row.id && !child.discussionId).map(child => {
+      const result = channel.messages.find(item => item.id === child.resultId) ?? child.internalResult
+      return {
+        taskId: child.id, memberId: child.memberId, status: child.status,
+        instruction: full ? child.instruction : child.instruction.slice(0, 1200),
+        instructionTruncated: !full && child.instruction.length > 1200,
+        result: result ? { ...result, text: full ? result.text : result.text.slice(0, 1200),
+          truncated: !full && result.text.length > 1200 } : null,
+      }
+    })
+    const discussions = await Promise.all(channel.discussions.filter(item => item.taskId === row.id || item.id === row.replyDiscussionId).map(async item => {
+      const details = { id: item.id, taskId: item.taskId, topic: item.topic, participants: item.participants, status: item.status,
+        turns: item.turns, replyMemberId: item.replyMemberId ?? null, replyTaskId: item.replyTaskId ?? null }
+      if (item.status !== 'completed') {
+        return { ...details, summary: null, summaryTruncated: false }
+      }
+      const summary = await this.store.readDiscussionTurn(channel.cwd, channel.id, item.turns.at(-1).contentId)
+      return {
+        ...details,
+        summary: full ? summary : summary.slice(0, 1200),
+        summaryTruncated: !full && summary.length > 1200,
+      }
+    }))
+    const canPublish = !plan || isPublicReply(plan, row, member.id)
+    const replyMember = plan && channel.members.find(person => person.id === plan.memberId)
+    return {
+      ...readResult(channel, row, member, receipt, { full }), rulesVersion: continuousRulesVersion, children, discussions,
+      canPublish,
+      ...(plan ? { replyPlan: { replyMemberId: plan.memberId, replyMemberName: replyMember?.name ?? null,
+        replyTaskId: plan.taskId ?? null, discussionId: plan.discussionId ?? null, resultId: plan.resultId ?? null } } : {}),
+      guidance: plan ? (canPublish
+        ? '你是用户指定的唯一公开回复成员。根据五棒摘要和原始需求，用 channel_result 交付一条公开答复。'
+        : `只有 ${replyMember?.name ?? '指定成员'} 可以公开答复。${!plan.discussionId && member.id === channel.leaderId
+          ? '用 channel_discuss 发起讨论，并将 replyPlan.replyMemberId 填入 reply_member_id。'
+          : '交办或提交内部结果；等待讨论或指定成员答复时可结束本轮。'}`)
+        : `channel_assign 可以连续派工，派工后本任务仍由你交付。子任务完成后，可用 channel_result 提交汇总。如果还在等子任务，可以结束本轮。${member.id === channel.leaderId ? '分派前可参考 members 中的个人介绍。需要双人讨论时用 channel_discuss。用户指定别人回复时，按 members 中的成员 ID 填写 reply_member_id；未指定时由你汇报。' : ''}${channel.mode === 'ask' ? '如需用户补充信息，用 channel_ask。' : ''}`,
+    }
+  }
+
+  async submitDiscussionTurn(channel, row, receipt, body) {
+    const { discussion, turn } = requireDiscussionTurn(channel, row)
+    const contentId = receipt.noticeId
+    // 正文先落盘。频道状态提交前，该正文不会进入领取结果或会话气泡。
+    await this.store.writeDiscussionTurn(channel.cwd, channel.id, contentId, body)
+    Object.assign(turn, { status: 'completed', contentId, noticeId: receipt.noticeId, receiptId: receipt.receiptId })
+    row.status = 'done'
+    queueDiscussionContexts(channel, discussion, 'speech', discussion.participants.map(item => item.id), turn.number)
+    if (turn.number < discussionLength) {
+      const parent = channel.tasks.find(item => item.id === discussion.taskId)
+      queueDiscussionTurn(channel, parent, discussion, turn.number + 1)
+    } else {
+      discussion.status = 'completed'
+      const recipients = new Set([discussion.startedBy.id, discussion.replyMemberId])
+      for (const participant of discussion.participants) recipients.delete(participant.id)
+      recipients.delete(undefined)
+      queueDiscussionContexts(channel, discussion, 'summary', [...recipients], turn.number)
+      if (discussion.replyMemberId) {
+        const owner = activeMembers(channel).find(member => member.id === discussion.replyMemberId)
+        if (!owner) throw new Error('指定回复成员已离开频道')
+        const parent = channel.tasks.find(item => item.id === discussion.taskId)
+        const plan = replyPlan(channel, parent)
+        const reply = task(channel, owner, { id: parent.sourceId, author: discussion.startedBy,
+          text: `根据双人讨论「${discussion.topic}」的摘要和原始需求，向用户提交唯一公开答复。` }, parent.requestId, parent.id)
+        reply.goal = parent.goal ?? parent.instruction
+        reply.replyDiscussionId = discussion.id
+        plan.taskId = discussion.replyTaskId = parent.replyTaskId = reply.id
+      }
+    }
+    resumeParent(channel, row)
+    return { discussionId: discussion.id, discussionTurn: turn.number }
+  }
+
+  async copyResultFiles(channel, plan, body, signal, guard) {
+    const inferred = plan.files.length ? undefined : await inferResultFile(channel, body)
+    if (inferred) plan.files.push(inferred)
+    await validateResultFiles(channel, plan.referenced)
+    guard()
+    if (plan.uploads.length) {
+      await this.store.assertUploadChannel(channel.cwd, channel.id)
+      const attachments = this.ctx.attachments
+      await this.store.persistUploads(channel.cwd, plan.uploads, async function* (ref, signal) {
+        if (ref.mediaType?.startsWith('image/')) yield (await attachments.readImage(ref, signal)).data
+        else yield* attachments.readFileStream(ref, signal)
+      }, signal)
+    }
+    guard()
+    return inferred
+  }
+
+  async submitContinuousTask(channel, row, member, receipt, name, args, exec, entry, guard) {
+    const { callId } = exec
+    if (typeof callId !== 'string' || !callId) throw new Error('工具调用标识无效')
+    const plan = replyPlan(channel, row)
+    const submission = toolSubmission(name, name === 'channel_discuss' && plan && args.reply_member_id === undefined
+      ? { ...args, reply_member_id: plan.memberId } : args)
+    const fingerprint = createHash('sha256').update(JSON.stringify({ name, submission })).digest('hex')
+    const actions = receipt.actions ??= []
+    const recorded = actions.find(action => action.callId === callId)
+    if (recorded && recorded.fingerprint !== fingerprint) throw new Error('同一工具调用标识被用于不同交付')
+    if (recorded) return { action: recorded, changed: false }
+    if (receipt.settledTool || row.status !== 'delivering') throw new Error('本次通知已经结案')
+    const prepareResult = async () => {
+      const files = prepareResultFilePlan(channel, submission, entry)
+      await this.copyResultFiles(channel, files, submission.text, exec.signal, guard)
+      submission.files = files.files
+    }
+
+    let references
+    if (row.treeRootId) {
+      if (name === 'channel_plan') {
+        const groups = registerTreePlan(channel, row, submission.deliverables)
+        references = { submissionIds: groups.map(group => group.submissionId) }
+      } else if (name === 'channel_assign') {
+        references = assignTask(channel, row, member, receipt, submission)
+      } else if (name === 'channel_ask' && (row.kind === 'report' || row.planningStage === 'confirm')) {
+        settle(channel, row, member, receipt, name, submission)
+        references = { questionId: receipt.questionId }
+      } else if (name === 'channel_result' && row.kind === 'report') {
+        const parent = channel.tasks.find(task => task.id === row.submissionId)
+        if (parent?.handoff?.status !== 'delivered' || parent.reportTaskId !== row.id || parent.reporterId !== member.id
+          || row.resultId || hasCancelledAncestor(channel, row)) {
+          throw new Error('正式汇报只能由指定任务在完成交接后发布一次')
+        }
+        await prepareResult()
+        settle(channel, row, member, receipt, name, submission)
+        references = { resultId: row.resultId }
+      } else if (name === 'channel_result' && (row.kind === 'execution' || row.planningStage === 'speech')) {
+        if (channel.tasks.some(task => task.parentId === row.id && (task.status !== 'done' || !task.internalResult))) {
+          throw new Error('须等待各直接子任务提交有效结论')
+        }
+        await prepareResult()
+        row.internalResult = { id: randomUUID(), author: authorOf(member), text: submission.text, at: Date.now(),
+          ...(submission.files?.length ? { files: submission.files } : {}) }
+        row.status = 'done'
+        queueTaskMessage(channel, row, row.internalResult, 'internal-result')
+        references = { internalResultId: row.internalResult.id }
+      } else {
+        throw new Error(row.planningStage === 'confirm' ? '请用 channel_plan 登记书面计划' : '此操作不适用于当前任务节点')
+      }
+    } else if (row.discussionId) {
+      if (name !== 'channel_result') throw new Error('讨论任务仅接受本棒发言')
+      if (submission.files?.length || submission.attachment_ids?.length) throw new Error('讨论每棒只保存正文，请在最终提交时附上成果文件')
+      references = await this.submitDiscussionTurn(channel, row, receipt, submission.text)
+    } else if (name === 'channel_assign') {
+      references = assignTask(channel, row, member, receipt, submission)
+      // 旧界面的单收据视图可显示最近一条交办，完整历史在 actions 中。
+      Object.assign(receipt, references)
+      Object.assign(row, references)
+    } else if (name === 'channel_discuss') {
+      if (member.id !== channel.leaderId) throw new Error('只有组长可以启动双人讨论')
+      references = startDiscussion(channel, row, member, submission)
+    } else {
+      const protectedReply = Boolean(plan && isPublicReply(plan, row, member.id))
+      if (plan && name === 'channel_ask' && !protectedReply) throw new Error('只有指定回复成员可向用户公开提问')
+      if (name === 'channel_result') {
+        if (hasLiveChildren(channel, row)) throw new Error('子任务仍在进行，请等子任务完成或取消后再提交汇总')
+        if (plan && !plan.discussionId && member.id === channel.leaderId) {
+          throw new Error('用户指定了回复人，请先用 channel_discuss 完成讨论安排')
+        }
+        if (protectedReply && plan.resultId) throw new Error('指定回复已经公开交付')
+        const discussions = channel.discussions.filter(item => item.taskId === row.id || item.id === row.replyDiscussionId)
+        if (discussions.some(item => item.status === 'running')) throw new Error('请等 A 提交讨论总结后再发布本任务的结果')
+        if (discussions.some(item => item.status === 'completed' && !receipt.discussionSummaryIds?.includes(item.id))) {
+          throw new Error('请先用 channel_read 读取本任务的讨论总结')
+        }
+        await prepareResult()
+      }
+      if (plan && !protectedReply && name === 'channel_result') {
+        row.internalResult = {
+          id: randomUUID(), author: authorOf(member), text: submission.text, at: Date.now(),
+          ...(submission.files?.length ? { files: submission.files } : {}),
+        }
+        row.status = 'done'
+        queueTaskMessage(channel, row, row.internalResult, 'internal-result')
+        references = { internalResultId: row.internalResult.id }
+      } else {
+        settle(channel, row, member, receipt, name, submission)
+        references = name === 'channel_result' ? { resultId: receipt.resultId } : { questionId: receipt.questionId }
+        if (protectedReply && name === 'channel_result') {
+          const discussion = channel.discussions.find(item => item.id === row.replyDiscussionId)
+          plan.resultId = discussion.replyResultId = receipt.resultId
+        }
+      }
+    }
+
+    const action = { callId, tool: name, fingerprint, ...references, at: Date.now() }
+    actions.push(action)
+    if (row.discussionId && name === 'channel_result') {
+      endAttempt(row, receipt.noticeId, 'completed', receipt.turn)
+    } else if (name === 'channel_result' || name === 'channel_ask' || name === 'channel_plan') {
+      receipt.settledTool = row.settledTool = name
+      row.settledNotice = receipt.noticeId
+      endAttempt(row, receipt.noticeId, 'completed', receipt.turn)
+      if (row.status === 'done') resumeParent(channel, row)
+    }
+    return { action, changed: true }
+  }
+
+  tools() {
+    const tools = [
+      ['channel_read', '领取本轮频道任务，默认读取原需求、任务和交办来源的短预览；需要核对原文时设置 full=true。', { full: { type: 'boolean' } }],
+      ['channel_result', '提交本任务的结果。正文只写一个本工作区文件路径时，文件会显示为可点击的成果。双人讨论只保存本棒正文。有指定回复人时，仅其正式回复任务可以公开交付，其他结果在内部保留。', {
+        text: stringArg, files: { type: 'array', items: { type: 'string' }, description: '已保存在本频道工作区的文件相对路径，例如 成果/报告.pdf。上传回执、会话附件 ID 和其他频道的附件路径不可填在 files 中。' },
+        attachment_ids: { type: 'array', items: { type: 'string' }, description: '直接附上当前成员在本轮为此频道任务生成的图片或文件。填工具输出中对应的 sha256 附件 ID，最多 12 个。频道会复制附件，无需另存。与 files 合计最多 24 个。' },
+      }],
+      ['channel_assign', '将本项工作交给频道中的另一位成员。请给出成员 ID 和具体任务。', { member_id: stringArg, instruction: stringArg }],
+      ['channel_plan', '仅协调人在开头多人点名的规划确认任务中调用。每份交付可指定内部接收人和公开汇报人，并列出执行项。并行不填 depends_on，接力填同一交付内前置执行键。', {
+        deliverables: { type: 'array', required: true, items: {
+          type: 'object', additionalProperties: false, properties: {
+            goal: stringArg, recipient_id: { type: 'string' }, reporter_id: { type: 'string' },
+            executions: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+              key: stringArg, goal: stringArg, member_id: stringArg,
+              depends_on: { type: 'array', items: { type: 'string' } },
+            } } },
+          },
+        } },
+      }],
+      ['channel_transfer', '仅在组长收到任务受阻通知时使用：将原任务连同已有进展和子任务移交给另一位成员。', { member_id: stringArg, reason: { type: 'string' } }],
+      ['channel_ask', '将需要用户回答的问题发到频道，暂停本任务。可附最多 20 个可选答案。', {
+        question: stringArg, options: { type: 'array', items: { type: 'string' }, description: 'Optional answer choices for the user.' },
+      }],
+      ['channel_discuss', '组长发起 A→B→A→B→A 的双人讨论。topic 写具体目标。用户说“最后让某成员回复我”时，按成员 ID 填 reply_member_id，可选择组长或参与者。', {
+        a_member_id: stringArg, b_member_id: stringArg, topic: stringArg,
+        reply_member_id: { type: 'string', description: '用户指定的唯一公开回复成员 ID' },
+      }],
+    ]
+    return tools.map(([name, description, parameters]) => ({
+      name, description, parameters: { task_id: stringArg, ...parameters }, output,
+      execute: (args, exec) => this.runTool(name, args, exec),
+      isConcurrencySafe: () => false,
+    }))
+  }
+
+  async runTool(name, args, exec) {
+    const entry = this.current(exec.agent)
+    const claim = entry?.claims.get(args?.task_id)
+    if (!claim) throw new Error('task_id 必须来自本轮实际领取的频道通知')
+    const { ref } = claim
+    const guard = () => {
+      exec.signal.throwIfAborted()
+      if (this.current(exec.agent) !== entry || claim.cancelled || this.notices.get(ref.noticeId) !== ref
+        || entry.claims.get(args.task_id) !== claim || !matchesNotice(claim.input, ref)) throw new Error('频道任务已取消或执行轮次已变更')
+      // rc.5 logs a top-level tool/call before dispatch. Nested PTC calls
+      // inherit its rootCallId. An explicit execution turn must also agree.
+      const root = exec.rootCallId ?? exec.callId
+      if (exec.turn !== undefined && exec.turn !== entry.turn) throw new Error('工具执行轮次不匹配')
+      if (!entry.calls.has(root) || (exec.parent === undefined && entry.calls.get(root) !== name)) throw new Error('工具不属于当前执行轮次')
+      this.assertSession(exec.agent, ref.sessionId, ref.cwd, ref.preset)
+      const route = this.routes.get(exec.agent.id), workspace = this.workspaceFor(exec.agent.id)
+      if (route?.cwd !== ref.cwd || route.channelId !== ref.channelId || route.memberId !== ref.memberId
+        || workspace.path !== ref.cwd || this.workspaceFor(ref.anchorId).id !== workspace.id) throw new Error('频道成员归属已改变')
+    }
+    guard()
+    let result = '已记录到频道'
+    let settled = false
+    const state = await this.store.update(ref.cwd, ref.channelId, async channel => {
+      guard()
+      const row = channel.tasks.find(t => t.id === ref.taskId)
+      const member = activeMembers(channel).find(m => m.sessionId === exec.agent.id && m.id === ref.memberId)
+      const leaderNotice = ref.leaderNoticeId && channel.leaderNotices.find(item => item.id === ref.leaderNoticeId)
+      const delegatedLeaderRead = Boolean(leaderNotice && member?.id === channel.leaderId
+        && ['delivering', 'delivered'].includes(leaderNotice.status)
+        && row?.id === leaderNotice.taskId && row.status === 'paused')
+      if (!member || (!delegatedLeaderRead && row?.memberId !== member.id) || (!ref.leaderNoticeId && row.noticeId !== ref.noticeId)
+        || row.status === 'cancelled'
+        || channel.sessionId !== ref.anchorId) throw new Error('任务归属或通知已变更')
+      if ((member.preset ?? 'group-member') !== ref.preset) throw new Error('频道成员角色已改变')
+      const continuous = channel.rulesVersion === continuousRulesVersion
+      if (ref.leaderNoticeId) {
+        if (!delegatedLeaderRead || !['channel_read', 'channel_transfer'].includes(name)) {
+          throw new Error('组长受阻通知仅允许先读取任务，再明确决定移交')
+        }
+        if (name === 'channel_read') {
+          const noticeChanged = leaderNotice.status !== 'delivered'
+          leaderNotice.status = 'delivered'
+          leaderNotice.deliveredAt ??= Date.now()
+          const owner = channel.members.find(candidate => candidate.id === row.memberId)
+          const details = await this.readContinuousTask(channel, row, member, {
+            noticeId: ref.noticeId, receiptId: null, turn: entry.turn, sessionId: exec.agent.id,
+            startedAt: row.at, request: channel.messages.find(item => item.id === row.requestId) ?? null,
+          }, { full: args.full === true })
+          details.taskOwner = owner ? authorOf(owner) : null
+          details.blockingNotification = {
+            id: leaderNotice.id, reason: leaderNotice.reason,
+            blockingItems: leaderNotice.blockingItems ?? [],
+          }
+          result = JSON.stringify(details)
+          return noticeChanged
+        }
+        if (!claim.read) throw new Error('先用 channel_read 查看受阻任务')
+        if (row.discussionId) throw new Error('双人讨论棒次不能单独移交')
+        const owner = activeMembers(channel).find(candidate => candidate.id === args.member_id && candidate.ready !== false)
+        if (!owner) throw new Error('请选择已就绪的接手成员')
+        const reason = args.reason == null || args.reason === '' ? '组长决定移交' : text(args.reason, '移交原因', 2000)
+        const successor = transferContinuousTask(channel, row, owner, reason)
+        leaderNotice.status = 'resolved'
+        leaderNotice.resolvedAt = Date.now()
+        leaderNotice.transferToTaskId = successor.id
+        settled = true
+        return true
+      }
+      let receipt = row.receipts.find(r => r.noticeId === ref.noticeId)
+      if (name === 'channel_read') {
+        if (row.status !== 'delivering' && (continuous || !receipt?.settledTool)) throw new Error('任务已结束')
+        if (row.discussionId) requireDiscussionTurn(channel, row)
+        const history = deliveryHistory(exec.agent.session)
+        let changed = syncReceipts(channel, row, member, exec.agent.session, history, { noticeId: ref.noticeId, turn: entry.turn })
+        await this.flush(exec.agent.session)
+        guard()
+        receipt = row.receipts.find(r => r.noticeId === ref.noticeId)
+        if (continuous && !receipt.hadLiveChildren && hasLiveChildren(channel, row)) {
+          receipt.hadLiveChildren = true
+          changed = true
+        }
+         const details = continuous ? await this.readContinuousTask(channel, row, member, receipt, { full: args.full === true })
+           : readResult(channel, row, member, receipt, { full: args.full === true })
+        const summaryIds = details.discussions?.filter(item => item.status === 'completed').map(item => item.id)
+        if (summaryIds && summaryIds.length !== (receipt.discussionSummaryIds?.length ?? 0)) {
+          receipt.discussionSummaryIds = summaryIds
+          changed = true
+        }
+        result = JSON.stringify(details)
+        return changed
+      }
+      if (!claim.read || !receipt?.receiptId || receipt.turn !== entry.turn || receipt.sessionId !== exec.agent.id) throw new Error('先用 channel_read 领取此任务')
+      if (continuous) {
+        const submission = await this.submitContinuousTask(channel, row, member, receipt, name, args, exec, entry, guard)
+        result = submission.changed ? actionResponse(submission.action) : '这项操作已记录。请用 channel_read 查看当前任务状态。'
+        settled = Boolean(receipt.settledTool || (row.discussionId && name === 'channel_result'))
+        return submission.changed
+      }
+      settled = true
+      const filePlan = name === 'channel_result' ? prepareResultFilePlan(channel, args, entry) : null
+      const submission = filePlan ? { ...args, files: filePlan.files } : args
+      if (receipt.settledTool) {
+        if (filePlan && !filePlan.files.length && receipt.inferredResultFile) submission.files = [receipt.inferredResultFile]
+        if (!sameSubmission(channel, receipt, name, submission)) throw new Error('本次通知已用于不同的交付')
+        return false
+      }
+      if (row.status !== 'delivering') throw new Error('任务已结束')
+      if (filePlan) {
+        const inferred = await this.copyResultFiles(channel, filePlan, submission.text, exec.signal, guard)
+        if (inferred) receipt.inferredResultFile = inferred
+      }
+      settle(channel, row, member, receipt, name, submission)
+    }, false, guard)
+    if (name === 'channel_read') { guard(); claim.read = true; return result }
+    claim.settled = settled
+    this.schedule(ref.cwd, state)
+    if (!entry.concluded && this.current(exec.agent) === entry && [...entry.claims.values()].every(c => c.settled || c.cancelled)) {
+      entry.concluded = true
+      exec.concludeTurn()
+    }
+    return result
+  }
+}
+
+export default GroupModeService

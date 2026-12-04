@@ -358,17 +358,20 @@ export function treeTask(channel, root, owner, parentId, kind, goal, fields = {}
   return row
 }
 
-function leadingMembers(body, roster) {
+function leadingMembers(body, roster, allowUnknown = false) {
   const members = []
   const sorted = [...roster].sort((a, b) => b.name.length - a.name.length)
   const boundary = /^(?:$|[\s@,.:;!?，。；：！？、）)])/u
   let tail = body
   while (tail.startsWith('@')) {
     const address = tail.slice(1)
-    const everyone = ['全员', '所有人'].find(name => address.startsWith(name) && boundary.test(address.slice(name.length)))
+    const everyone = ['全体成员', '全员', '所有人'].find(name => address.startsWith(name) && boundary.test(address.slice(name.length)))
     const member = everyone ? null : sorted.find(item => address.slice(0, item.name.length).toLocaleLowerCase() === item.name.toLocaleLowerCase()
       && boundary.test(address.slice(item.name.length)))
-    if (!everyone && !member) throw new Error('未找到开头点名的成员，请从频道成员列表选择')
+    if (!everyone && !member) {
+      if (allowUnknown) break
+      throw new Error('未找到开头点名的成员，请从频道成员列表选择')
+    }
     for (const item of everyone ? roster : [member]) {
       if (!members.some(existing => existing.id === item.id)) members.push(item)
     }
@@ -589,7 +592,14 @@ export function post(channel, args) {
   const mentionEnd = /^(?:$|[\s,.:;!?，。；：！？、）)])/u
   const mentions = [...body.matchAll(mentionPattern)].map(match => body.slice(match.index + match[0].length))
   const everyone = tail => ['全员', '所有人'].some(name => tail.startsWith(name) && mentionEnd.test(tail.slice(name.length)))
-  const allMembers = args.allMembers === true
+  const broadcastMentions = /@全体成员(?=$|[\s@,.:;!?，。；：！？、）)])/gu
+  const broadcastBoundary = /[\s@,.:;!?，。；：！？、（(）)\p{Script=Han}]/u
+  const allMembers = args.allMembers === true || (continuous && !args.answerTo
+    && [...body.matchAll(broadcastMentions)].some(({ index }) => {
+      if (!index || broadcastBoundary.test(body[index - 1])) return true
+      const prefix = body.slice(0, index).toLocaleLowerCase()
+      return activeMembers(channel).some(member => prefix.endsWith('@' + member.name.toLocaleLowerCase()))
+    }))
   if (allMembers && channel.rulesVersion !== continuousRulesVersion) throw new Error('当前频道规则不支持全员投递')
   if (args.answerTo) {
     if (allMembers) throw new Error('答复任务时不能同时选择全员投递')
@@ -647,8 +657,8 @@ export function post(channel, args) {
     return { duplicate: true, message: existing }
   }
   const members = activeMembers(channel)
-  const leading = continuous ? leadingMembers(body, members) : { members: [], goal: body }
-  const replyMemberId = continuous && !leading.members.length ? explicitDiscussionReply(channel, body) : null
+  const leading = continuous ? leadingMembers(body, members, allMembers) : { members: [], goal: body }
+  const replyMemberId = continuous && !allMembers && !leading.members.length ? explicitDiscussionReply(channel, body) : null
   const chosen = new Set([...leading.members.map(member => member.id), ...explicitTargets])
   // A typed mention is useful without a picker. Match complete roster names,
   // including spaces and punctuation, and keep names out of regular expressions.

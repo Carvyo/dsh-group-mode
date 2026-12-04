@@ -10,7 +10,7 @@ Create a channel in a workspace, assign work to a channel lead or individual mem
 
 This is a preview release. A fresh installation of the release package was tested on DSH Web `0.2.2-rc.5`.
 
-1. Open the [preview release](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.15) and download `dsh-group-mode-0.3.3-rc.15.tgz` from **Assets**.
+1. Open the [preview release](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.16) and download `dsh-group-mode-0.3.3-rc.16.tgz` from **Assets**.
 2. In DSH, open **Plugins → Add plugin → Install third-party plugin**. Enter the absolute path to the downloaded file in **Package name or address**. Restart DSH after installation.
 3. In the sidebar, open **New session** and choose the group option (**新建小组**).
 
@@ -22,9 +22,9 @@ This is a preview release. A fresh installation of the release package was teste
 
 ## Assign and track work
 
-- **Assign one member.** Start a message with a mention, such as `@Reviewer Please check this document`. The channel lead handles requests without a mention.
+- **Assign one member.** Start a message with a mention. Type `@` to filter the member list or choose a shortcut below the composer. Mentions are highlighted. Press `Backspace` immediately after a mention to remove it in one step. The channel lead handles requests without a mention.
 - **Split work among members.** Mention several members at the start of a message. They propose a division of work in order, then carry out the agreed plan in parallel or in sequence. Subtask results and files can pass to a designated member for a summary in the channel.
-- **Send to everyone.** Each current member gets a separate task. Use this when you want independent reviews of the same material.
+- **Send to everyone.** Choose `@全体成员` from the member list or shortcuts to send one message to everyone. Turn on 全员投递 to send subsequent messages in that channel to everyone until you turn it off. Each current member gets a separate task.
 - **Track tasks and handoffs.** The channel timeline shows who received each assignment and what they were asked to do. Expand the task tree to see the original request, subtasks, timing, blockers, and handoffs. Open task history to review completed work. A link at the top of a member's session takes you back to the corresponding channel task.
 - **Answer questions and review discussions.** In the mode that asks for your input, answer directly in the task card. In automatic mode, members can proceed on their own or ask the lead to take over. The lead can also start a five-turn discussion between two members. Read the transcript in task details and the final response in the channel timeline.
 - **Share files.** Paste or upload attachments, or reference existing workspace files. Members can submit files they created during a task or point to files already in the workspace. Supported images appear as thumbnails that open at full size.

@@ -387,10 +387,29 @@ window.__ModuleLoader__.load({
         box-shadow:0 4px 16px var(--gc-soft-shadow);
       }
       .gc-composer:focus-within{border-color:var(--gc-accent);box-shadow:0 0 0 2px var(--gc-tint)}
+      .gc-mention-editor{position:relative;min-width:0}
+      .gc-composer textarea,.gc-mention-backdrop{
+        box-sizing:border-box;width:100%;font:inherit;font-size:14px;line-height:1.45;
+        padding:7px 8px;border:0;white-space:pre-wrap;overflow-wrap:break-word;
+        scrollbar-width:thin;scrollbar-gutter:stable;
+      }
       .gc-composer textarea{
-        resize:none;line-height:1.45;min-height:calc(2lh + 14px);
+        display:block;position:relative;resize:none;min-height:calc(2lh + 14px);
         max-height:max(calc(2lh + 14px),min(calc(12lh + 14px),34dvh));
-        border:none;background:transparent;padding:7px 8px;font-size:14px;overflow-y:auto;
+        background:transparent;overflow-y:auto;
+      }
+      .gc-mention-backdrop{position:absolute;inset:0;overflow:hidden;color:transparent;pointer-events:none}
+      .gc-mention-mark{background:var(--gc-tint);color:transparent;border-radius:3px}
+      .gc-mention-picker{
+        position:absolute;z-index:3;inset-inline-start:0;bottom:calc(100% + 6px);
+        box-sizing:border-box;width:min(100%,248px);max-height:min(224px,36dvh);
+        margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;list-style:none;
+        border:1px solid var(--gc-border);border-radius:10px;background:var(--gc-surface);
+        box-shadow:0 8px 24px var(--gc-shadow);
+      }
+      .gc-mention-option{padding:6px 8px;border-radius:6px;overflow-wrap:anywhere;cursor:pointer}
+      .gc-mention-option[aria-selected="true"],.gc-mention-option:hover{
+        color:var(--gc-accent-text);background:var(--gc-tint);
       }
       .gc-composer textarea:not([data-height-locked]){field-sizing:content}
       .gc-composer textarea[data-height-locked]{height:calc(2lh + 14px)}
@@ -401,7 +420,12 @@ window.__ModuleLoader__.load({
       .gc-mentions,.gc-send-tools{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0}
       .gc-send-tools{margin-inline-start:auto}
       .gc-mention{width:auto;max-width:160px;min-height:26px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--gc-accent-text);background:var(--gc-tint);border-radius:999px}
-      .gc-broadcast{display:flex;align-items:center;gap:5px;cursor:pointer}
+      .gc-broadcast{
+        display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;
+        padding:3px 6px;border-radius:6px;
+      }
+      .gc-broadcast:has(input:checked){color:var(--gc-accent-text);background:var(--gc-tint)}
+      .gc-broadcast input{margin:0;cursor:inherit}
       .gc-broadcast input,.gc-member-form input[type="radio"]{accent-color:var(--gc-accent)}
       .gc-composer .gc-primary{min-width:68px;padding-inline:14px;font-weight:680}
       .gc-composer .gc-primary:disabled{color:var(--gc-muted);background:var(--gc-panel);opacity:1}
@@ -800,6 +824,17 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const BROADCAST_CHANNELS_STORAGE = 'dsh.group-channel.broadcastChannels'
+
+    function readBroadcastChannels() {
+      try {
+        const ids = JSON.parse(window.localStorage.getItem(BROADCAST_CHANNELS_STORAGE) ?? '[]')
+        return new Set(Array.isArray(ids) ? ids.filter(id => typeof id === 'string' && CHANNEL_ID.test(id)) : [])
+      } catch {
+        return new Set()
+      }
+    }
+
     const NAVIGATION_COLLAPSED_STORAGE = 'dsh.group-channel.navigationCollapsed'
     let navigationInitiallyCollapsed = false
     try {
@@ -811,6 +846,7 @@ window.__ModuleLoader__.load({
     const appStore = {
       snapshot: {
         navigationCollapsed: navigationInitiallyCollapsed, channelAppearances: readChannelAppearances(),
+        broadcastChannels: readBroadcastChannels(),
         selectedChannelId: '', jumpMessageId: '', refreshToken: 0, openSequence: 0,
       },
       listeners: new Set(),
@@ -832,6 +868,18 @@ window.__ModuleLoader__.load({
         window.localStorage.setItem(NAVIGATION_COLLAPSED_STORAGE, String(navigationCollapsed))
       } catch {
         // The current view still responds when local storage is unavailable.
+      }
+    }
+
+    function setChannelBroadcast(channelId, enabled) {
+      const broadcastChannels = new Set(appStore.snapshot.broadcastChannels)
+      if (enabled) broadcastChannels.add(channelId)
+      else broadcastChannels.delete(channelId)
+      appStore.update({ broadcastChannels })
+      try {
+        window.localStorage.setItem(BROADCAST_CHANNELS_STORAGE, JSON.stringify([...broadcastChannels]))
+      } catch {
+        // 投递模式在当前页面仍可切换。
       }
     }
 
@@ -2223,6 +2271,7 @@ window.__ModuleLoader__.load({
         if (item.transferFromTaskId) return '移交给 ' + recipient
         return item.report ? '由 ' + recipient + ' 汇报' : '交办给 ' + recipient
       }
+      if (item.allMembers) return '@全体成员'
       if (!roots?.length) return ''
       if (roots.some(row => row.kind === 'request') && item.mentionIds?.length > 1) {
         return '安排讨论 · ' + item.mentionIds.map(id => memberOf(channel, id)?.name).filter(Boolean).join('、')
@@ -2334,19 +2383,233 @@ window.__ModuleLoader__.load({
       return '已收到 ' + received + '/' + required.length
     }
 
-    function insertLeadingMention(draft, name, members) {
-      const candidates = members.slice().sort((left, right) => right.name.length - left.name.length)
-      const leading = []
-      let remaining = draft.trimStart()
-      while (remaining.startsWith('@')) {
-        const member = candidates.find(candidate => remaining.slice(1, candidate.name.length + 1).toLocaleLowerCase() === candidate.name.toLocaleLowerCase()
-          && /^(?:$|[\s@,.:;!?，。；：！？、）)])/u.test(remaining.slice(candidate.name.length + 1)))
-        if (!member) break
-        leading.push(member.name)
-        remaining = remaining.slice(member.name.length + 1).replace(/^[\s,，、:：]+/u, '')
+    const ALL_MEMBERS_MENTION = { id: 'all', name: '全体成员' }
+    const ALL_MENTION_ALIASES = [{ id: 'all-short', name: '全员' }, { id: 'all-alt', name: '所有人' }]
+    const MENTION_BEFORE = /[\s@,.:;!?，。；：！？、（(）)\p{Script=Han}]/u
+    const MENTION_AFTER = /[\s@,.:;!?，。；：！？、）)]/u
+
+    function composerMentions(value, options) {
+      const names = [...options].sort((left, right) => right.name.length - left.name.length)
+      const matches = []
+      for (const { index: start } of value.matchAll(/@/g)) {
+        if (start && matches.at(-1)?.end !== start && !MENTION_BEFORE.test(value[start - 1])) continue
+        const option = names.find(({ name }) => {
+          const end = start + 1 + name.length
+          return (end === value.length || MENTION_AFTER.test(value[end] ?? ''))
+            && value.slice(start + 1, end).toLocaleLowerCase() === name.toLocaleLowerCase()
+        })
+        if (option) matches.push({ option, start, end: start + 1 + option.name.length })
       }
-      if (leading.includes(name)) return draft
-      return [...leading, name].map(value => '@' + value).join(' ') + ' ' + remaining
+      return matches
+    }
+
+    function mentionAtCaret(input, matches) {
+      const end = input.selectionStart
+      if (end === null || end === 0 || end !== input.selectionEnd) return null
+      const start = input.value.lastIndexOf('@', end - 1)
+      if (start < 0 || (start && !MENTION_BEFORE.test(input.value[start - 1])
+        && !matches.some(match => match.end === start))) return null
+      return { start, end, query: input.value.slice(start + 1, end).toLocaleLowerCase() }
+    }
+
+    function ChannelMentionInput({ draft, members, broadcastSupported, composerLocked, busy, onDraftChange, onSend, fileControls, sendControls }) {
+      const inputRef = React.useRef(null)
+      const backdropRef = React.useRef(null)
+      const pickerRef = React.useRef(null)
+      const nextCaret = React.useRef(null)
+      const composing = React.useRef(false)
+      const dismissed = React.useRef(null)
+      const listId = React.useId()
+      const [picker, setPicker] = React.useState(null)
+      const options = React.useMemo(() =>
+        broadcastSupported ? [ALL_MEMBERS_MENTION, ...members] : members, [members, broadcastSupported])
+      const mentionNames = React.useMemo(() =>
+        broadcastSupported ? [...options, ...ALL_MENTION_ALIASES] : options, [options, broadcastSupported])
+      const mentions = React.useMemo(() => composerMentions(draft, mentionNames), [draft, mentionNames])
+      const matching = picker && !busy
+        ? options.filter(option => option.name.toLocaleLowerCase().startsWith(picker.query)) : []
+      const activeIndex = Math.min(picker?.active ?? 0, Math.max(0, matching.length - 1))
+      const activeId = matching.length ? listId + '-' + activeIndex : undefined
+
+      const syncBackdrop = () => {
+        if (!inputRef.current || !backdropRef.current) return
+        backdropRef.current.scrollTop = inputRef.current.scrollTop
+        backdropRef.current.scrollLeft = inputRef.current.scrollLeft
+      }
+
+      const updatePicker = (input, valueChanged = false) => {
+        if (valueChanged) dismissed.current = null
+        const trigger = composing.current ? null
+          : mentionAtCaret(input, valueChanged ? composerMentions(input.value, mentionNames) : mentions)
+        if (!trigger || dismissed.current === trigger.start + ':' + trigger.end + ':' + trigger.query) {
+          setPicker(null)
+          return
+        }
+        setPicker(current => current?.start === trigger.start && current.end === trigger.end && current.query === trigger.query
+          ? current : { ...trigger, active: 0 })
+      }
+
+      const closePicker = () => {
+        if (picker) dismissed.current = picker.start + ':' + picker.end + ':' + picker.query
+        setPicker(null)
+      }
+
+      const replaceText = (start, end, text, caret = start + text.length) => {
+        const input = inputRef.current
+        if (!input) return
+        closePicker()
+        const next = input.value.slice(0, start) + text + input.value.slice(end)
+        if (next === input.value) {
+          input.focus()
+          input.setSelectionRange(caret, caret)
+          return
+        }
+        nextCaret.current = caret
+        onDraftChange(next)
+      }
+
+      React.useLayoutEffect(() => {
+        const input = inputRef.current
+        if (!input) return
+        if (nextCaret.current !== null) {
+          const caret = nextCaret.current
+          nextCaret.current = null
+          input.focus({ preventScroll: true })
+          input.setSelectionRange(caret, caret)
+        }
+        syncBackdrop()
+      }, [draft])
+
+      React.useLayoutEffect(() => {
+        if (activeId) pickerRef.current?.children[activeIndex]?.scrollIntoView({ block: 'nearest' })
+      }, [activeId, activeIndex])
+
+      const chooseMention = (option, trigger) => {
+        if (!trigger) return
+        const current = mentions.find(match => match.start === trigger.start)
+        const end = Math.max(trigger.end, current?.end ?? trigger.end)
+        const mention = '@' + option.name
+        const separator = /^\s/u.test(draft.slice(end)) ? '' : ' '
+        const skipSpace = draft[end] === ' ' ? 1 : 0
+        replaceText(trigger.start, end, mention + separator, trigger.start + mention.length + separator.length + skipSpace)
+      }
+
+      const insertShortcut = option => {
+        if (matching.length) {
+          chooseMention(option, picker)
+          return
+        }
+        const firstText = draft.search(/\S/u)
+        let position = Math.max(0, firstText)
+        let lastEnd = null
+        for (const match of mentions) {
+          if (match.start !== position) break
+          if (match.option.id === option.id || (option.id === 'all' && match.option.id.startsWith('all-'))) {
+            inputRef.current?.focus()
+            return
+          }
+          lastEnd = match.end
+          position = lastEnd + (/^[\s,，、:：]*/u.exec(draft.slice(lastEnd))?.[0].length ?? 0)
+        }
+        const start = lastEnd ?? position
+        const text = (lastEnd === null ? '' : ' ') + '@' + option.name
+        const separator = /^\s/u.test(draft.slice(start)) ? '' : ' '
+        replaceText(start, start, text + separator, start + text.length + separator.length + (draft[start] === ' ' ? 1 : 0))
+      }
+
+      const handleKey = event => {
+        if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+        const input = event.currentTarget
+        const modified = event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
+        if (matching.length && !modified) {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            closePicker()
+            return
+          }
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault()
+            const direction = event.key === 'ArrowUp' ? -1 : 1
+            setPicker({ ...picker, active: (activeIndex + direction + matching.length) % matching.length })
+            return
+          }
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            chooseMention(matching[activeIndex], picker)
+            return
+          }
+        }
+        if (event.key === 'Backspace' && !modified && input.selectionStart === input.selectionEnd) {
+          const caret = input.selectionStart
+          const mention = mentions.find(({ start, end }) =>
+            caret > start && (caret <= end || (caret === end + 1 && draft[end] === ' ')))
+          if (mention) {
+            event.preventDefault()
+            replaceText(mention.start, Math.max(mention.end, caret), '')
+          }
+          return
+        }
+        if (event.key !== 'Enter') return
+        event.preventDefault()
+        if (modified) replaceText(input.selectionStart, input.selectionEnd, '\n')
+        else {
+          closePicker()
+          void onSend()
+        }
+      }
+
+      let end = 0
+      const highlights = mentions.flatMap(mention => {
+        const items = [draft.slice(end, mention.start),
+          h('mark', { key: mention.start, className: 'gc-mention-mark' }, draft.slice(mention.start, mention.end))]
+        end = mention.end
+        return items
+      })
+      const rows = composerLocked ? 2 : Math.min(12, Math.max(2, draft.split('\n').length))
+      return h(React.Fragment, null,
+        h('div', { className: 'gc-mention-editor' },
+          h('div', { className: 'gc-mention-backdrop', ref: backdropRef, 'aria-hidden': true },
+            highlights, draft.slice(end), '\u200b'),
+          h('textarea', {
+            ref: inputRef, className: 'gc-input', rows,
+            'data-height-locked': composerLocked ? '' : undefined,
+            value: draft, disabled: busy,
+            'aria-label': '频道消息输入', 'aria-autocomplete': 'list',
+            'aria-controls': matching.length ? listId : undefined, 'aria-activedescendant': activeId,
+            placeholder: '发消息，或在开头 @成员。未点名交给组长',
+            onChange: event => {
+              onDraftChange(event.currentTarget.value)
+              updatePicker(event.currentTarget, true)
+            },
+            onSelect: event => updatePicker(event.currentTarget),
+            onFocus: event => updatePicker(event.currentTarget),
+            onBlur: () => setPicker(null),
+            onScroll: syncBackdrop,
+            onCompositionStart: () => { composing.current = true; setPicker(null) },
+            onCompositionEnd: event => { composing.current = false; updatePicker(event.currentTarget, true) },
+            onKeyDown: handleKey,
+          }),
+          matching.length ? h('ul', {
+            ref: pickerRef, id: listId, role: 'listbox', 'aria-label': '选择要点名的成员', className: 'gc-mention-picker',
+          }, matching.map((option, index) => h('li', {
+            key: option.id, id: listId + '-' + index, role: 'option', 'aria-selected': index === activeIndex,
+            className: 'gc-mention-option',
+            onMouseDown: event => event.preventDefault(),
+            onClick: () => chooseMention(option, picker),
+          }, '@' + option.name))) : null,
+        ),
+        h('div', { className: 'gc-footer-bar' },
+          fileControls,
+          h('div', { className: 'gc-mentions', 'aria-label': '点名成员' }, options.map(option => h('button', {
+            key: option.id, type: 'button', className: 'gc-link gc-small gc-mention',
+            title: '点名' + option.name + '处理此需求', disabled: busy,
+            onMouseDown: event => event.preventDefault(),
+            onClick: () => insertShortcut(option),
+          }, '@' + option.name))),
+          sendControls,
+        ),
+      )
     }
 
     function taskTime(channel, task) {
@@ -4654,13 +4917,10 @@ window.__ModuleLoader__.load({
       const [taskFocusChannelId, setTaskFocusChannelId] = React.useState(null)
       const [dialog, setDialog] = React.useState(false)
       const [settingsView, setSettingsView] = React.useState(null)
-      const [allMembers, setAllMembers] = React.useState(false)
       const [filePicks, setFilePicks] = React.useState({})
       const [uploadsByChannel, setUploadsByChannel] = React.useState({})
       const uploadControllers = React.useRef(new Map())
       const uploadInput = React.useRef(null)
-      const composerRef = React.useRef(null)
-      const pendingCaret = React.useRef(null)
       const [filePickerOpen, setFilePickerOpen] = React.useState(false)
       const [previewFile, setPreviewFile] = React.useState(null)
       const sendIds = React.useRef({})
@@ -4694,8 +4954,9 @@ window.__ModuleLoader__.load({
       const sidebar = useChannelSidebar(props.ctx, channel)
       const background = useChannelBackground(channel?.id)
       const draft = channel ? drafts[channel.id] || '' : ''
-      // Rows provide a baseline for engines without field-sizing. CSS counts soft wraps when supported.
-      const composerRows = composerLocked ? 2 : Math.min(12, Math.max(2, draft.split('\n').length))
+      const members = React.useMemo(() => channel ? activeMembers(channel) : [], [channel?.members])
+      const broadcastSupported = channel?.rulesVersion === 3
+      const allMembers = broadcastSupported && appState.broadcastChannels.has(channel?.id)
       const cwd = channel ? sessions.byId[channel.sessionId]?.cwd : undefined
       const picks = channel ? filePicks[channel.id] ?? [] : []
       const uploads = channel ? uploadsByChannel[channel.id] ?? [] : []
@@ -4762,7 +5023,6 @@ window.__ModuleLoader__.load({
       React.useEffect(() => () => clearTimeout(highlightTimer.current), [])
 
       React.useEffect(() => {
-        setAllMembers(false)
         setHistoryOpen(false)
         setTaskJump(null)
         setSettingsView(null)
@@ -4820,28 +5080,6 @@ window.__ModuleLoader__.load({
         if (!channel) return
         setDrafts(current => ({ ...current, [channel.id]: value }))
       }
-
-      // Enter sends, so Shift/Ctrl/Alt/Cmd+Enter write a line break at the caret.
-      // Browsers insert on Shift only, so every modifier goes through this path.
-      const insertLineBreak = () => {
-        const element = composerRef.current
-        if (!element) return
-        const start = element.selectionStart ?? element.value.length
-        const end = Math.max(element.selectionEnd ?? start, start)
-        setDraft(element.value.slice(0, start) + '\n' + element.value.slice(end))
-        pendingCaret.current = start + 1
-      }
-
-      React.useEffect(() => {
-        const position = pendingCaret.current
-        if (position === null) return
-        pendingCaret.current = null
-        const element = composerRef.current
-        if (element) {
-          element.focus()
-          element.setSelectionRange(position, position)
-        }
-      }, [draft])
 
       const setPicks = (channelId, update) => setFilePicks(current => ({
         ...current, [channelId]: update(current[channelId] ?? []),
@@ -4984,7 +5222,7 @@ window.__ModuleLoader__.load({
         }
         const files = picks.map(file => file.path)
         const attachments = uploads.map(upload => ({ type: 'file', receiptId: upload.receiptId }))
-        const signature = JSON.stringify({ text, files, attachments })
+        const signature = JSON.stringify({ text, files, attachments, allMembers })
         const prior = sendIds.current[channel.id]
         const id = prior && prior.signature === signature ? prior.id : crypto.randomUUID()
         sendIds.current[channel.id] = { id, signature }
@@ -5006,7 +5244,6 @@ window.__ModuleLoader__.load({
           setPicks(channel.id, () => [])
           updateUploads(channel.id, () => [])
           setFilePickerOpen(false)
-          setAllMembers(false)
         }
       }
       const filesReady = picks.length > 0 && picks.every(file => file.status === 'ok')
@@ -5055,7 +5292,6 @@ window.__ModuleLoader__.load({
         )
       }
 
-      const members = activeMembers(channel)
       const membersById = new Map(members.map(member => [member.id, member]))
       const settingsLabel = '设置与成员'
       const { navigationCollapsed } = appState
@@ -5295,23 +5531,10 @@ window.__ModuleLoader__.load({
                     ctx: props.ctx, cwd, files: picks,
                     onRemove: removeFile, onOpen: openFile,
                   }),
-                  h('textarea', {
-                    ref: composerRef, className: 'gc-input', rows: composerRows,
-                    'data-height-locked': composerLocked ? '' : undefined,
-                    value: draft, disabled: busy,
-                    'aria-label': '频道消息输入',
-                    placeholder: '发消息，或在开头 @成员。未点名交给组长',
-                    onChange: event => setDraft(event.target.value),
-                    onKeyDown: event => {
-                      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-                      if (event.key !== 'Enter') return
-                      event.preventDefault()
-                      if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) insertLineBreak()
-                      else void send()
-                    },
-                  }),
-                  h('div', { className: 'gc-footer-bar' },
-                    h('div', { className: 'gc-file-tools' },
+                  h(ChannelMentionInput, {
+                    key: channel.id, draft, members, broadcastSupported, composerLocked, busy,
+                    onDraftChange: setDraft, onSend: send,
+                    fileControls: h('div', { className: 'gc-file-tools' },
                       h('input', { ref: uploadInput, type: 'file', multiple: true, hidden: true,
                         'aria-label': textFor(props.ctx, 'file.upload'), onChange: event => {
                           addUploads(Array.from(event.target.files ?? []))
@@ -5327,15 +5550,11 @@ window.__ModuleLoader__.load({
                         onClick: () => setFilePickerOpen(true),
                       }, `＋ ${textFor(props.ctx, 'file.reference')}${picks.length ? ` · ${picks.length}` : ''}`),
                     ),
-                    h('div', { className: 'gc-mentions', 'aria-label': '点名成员' }, members.map(member => h('button', {
-                      key: member.id, type: 'button', className: 'gc-link gc-small gc-mention',
-                      title: `点名${member.name}处理此需求`,
-                      onClick: () => setDraft(insertLeadingMention(draft, member.name, members)),
-                    }, `@${member.name}`))),
-                    h('div', { className: 'gc-send-tools' },
-                      channel.rulesVersion === 3 ? h('label', { className: 'gc-small gc-broadcast', title: '明确投递给全体在组成员' },
-                        h('input', { type: 'checkbox', checked: allMembers, disabled: busy,
-                          'aria-label': '明确投递给全体在组成员', onChange: event => setAllMembers(event.target.checked) }),
+                    sendControls: h('div', { className: 'gc-send-tools' },
+                      broadcastSupported ? h('label', { className: 'gc-small gc-broadcast',
+                        title: '开启后，本频道的后续消息都投递给全体成员，直到关闭' },
+                        h('input', { type: 'checkbox', role: 'switch', checked: allMembers, disabled: busy,
+                          onChange: event => setChannelBroadcast(channel.id, event.target.checked) }),
                         '全员投递',
                       ) : null,
                       h('button', {
@@ -5345,7 +5564,7 @@ window.__ModuleLoader__.load({
                         onClick: () => { void send() },
                       }, busy ? '处理中…' : '发送'),
                     ),
-                  ),
+                  }),
                   h('div', { className: 'gc-composer-hint gc-small' }, textFor(props.ctx, 'composer.hint')),
                 ),
                 error ? h('p', { className: 'gc-error', role: 'alert' }, error) : null,

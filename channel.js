@@ -544,9 +544,11 @@ export function advanceTaskTrees(channel) {
     } else if (row.status === 'paused' && row.waitingForChildren) {
       row.blockedBy = direct.filter(child => child.status !== 'done' || !child.internalResult).map(taskBlocker)
       if (!row.blockedBy.length && !row.pendingQuestionId) {
-        row.status = 'queued'
         delete row.waitingForChildren
-        delete row.error
+        if (!row.manualPause) {
+          row.status = 'queued'
+          delete row.error
+        }
       }
     }
   }
@@ -554,7 +556,7 @@ export function advanceTaskTrees(channel) {
     if (row.status !== 'paused' || row.error || structuralTask(row) || !row.dependsOn.length) continue
     const pending = row.dependsOn.map(id => byId.get(id)).filter(dependency => dependency.status !== 'done')
     row.blockedBy = pending.map(taskBlocker)
-    if (!pending.length) row.status = 'queued'
+    if (!pending.length && !row.manualPause) row.status = 'queued'
   }
   for (const root of trees.filter(row => row.kind === 'request' && row.status !== 'cancelled')) {
     const direct = children.get(root.id) ?? []

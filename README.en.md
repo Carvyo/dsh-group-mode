@@ -6,13 +6,17 @@ Organize work across DSH sessions with group-chat channels and task tickets.
 
 Create a channel in a workspace, assign work to a channel lead or individual members, track subtasks and handoffs, and collect results and files in the channel. Each member has a separate DSH session with its own model, reasoning level, and workspace permissions.
 
-## Installation
+[Changelog (Chinese)](./CHANGELOG.md) · [Release notes](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.17)
+
+## Installation and upgrades
 
 This is a preview release. A fresh installation of the release package was tested on DSH Web `0.2.2-rc.5`.
 
-1. Open the [preview release](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.16) and download `dsh-group-mode-0.3.3-rc.16.tgz` from **Assets**.
+1. [Download dsh-group-mode-0.3.3-rc.17.tgz](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.3-rc.17/dsh-group-mode-0.3.3-rc.17.tgz).
 2. In DSH, open **Plugins → Add plugin → Install third-party plugin**. Enter the absolute path to the downloaded file in **Package name or address**. Restart DSH after installation.
 3. In the sidebar, open **New session** and choose the group option (**新建小组**).
+
+To upgrade the GitHub version, install the archive over the existing installation and restart DSH. If you installed the @local/dsh-group-mode test build, use a local upgrade package with the same package name.
 
 ## Create a group
 

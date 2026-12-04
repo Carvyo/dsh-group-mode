@@ -676,6 +676,7 @@ function hasLiveChildren(channel, row) {
 function queueTask(row) {
   row.status = 'queued'
   row.noticeId = null
+  delete row.manualPause
   delete row.waitingForChildren
   delete row.error
 }
@@ -692,6 +693,7 @@ function resumeParent(channel, row) {
     return
   }
   parent.waitingForChildren = false
+  if (parent.manualPause) return
   if (parent.status === 'paused' && !parent.pendingQuestionId) {
     if (!finishReplyParent(channel, parent)) queueTask(parent)
   }
@@ -1814,11 +1816,12 @@ export class GroupModeService extends Service {
           const owner = activeMembers(channel).find(item => item.id === args.memberId)
           if (!owner) throw new Error('接手成员不在此频道')
           if (owner.id === row.memberId || owner.ready === false) throw new Error('请选择其他已就绪的接手成员')
-          if (row.noticeId && row.status === 'delivering') {
-            const member = channel.members.find(item => item.id === row.memberId)
-            if (member) cancelled.push(reference(cwd, channel, row, member))
+          const member = channel.members.find(item => item.id === row.memberId)
+          this.assertPausedTurnEnded(row, member)
+          if (member && row.noticeId && row.status === 'delivering') {
+            cancelled.push(reference(cwd, channel, row, member))
           }
-          const successor = transferContinuousTask(channel, row, owner, reason)
+          transferContinuousTask(channel, row, owner, reason)
           return
         }
         case 'resume-cancelled': {
@@ -1829,6 +1832,8 @@ export class GroupModeService extends Service {
           if (hasLiveChildren(channel, row)) throw new Error('仍有子任务执行中，无法恢复已取消的父任务')
           const member = activeMembers(channel).find(item => item.id === row.memberId)
           if (!member) throw new Error('原执行成员已移除，不能恢复原任务')
+          this.assertPausedTurnEnded(row, member)
+          delete row.manualPause
           const cancelledAt = row.cancellation.at
           const cancellation = row.cancellation
           recordTaskAction(row, 'resume-cancelled', `基于原任务 ${row.id} 显式恢复`)
@@ -1936,11 +1941,41 @@ export class GroupModeService extends Service {
           }
           return
         }
+        case 'pause': {
+          const row = channel.tasks.find(item => item.id === args.taskId)
+          const member = row && activeMembers(channel).find(item => item.id === row.memberId)
+          if (!member || structuralTask(row) || !['queued', 'delivering', 'paused'].includes(row.status)) {
+            throw new Error('只能暂停排队或执行中的成员任务')
+          }
+          if (row.status === 'paused' && row.manualPause) return false
+          if (row.status === 'paused') throw new Error('任务已经暂停')
+          if (Object.hasOwn(args, 'noticeId') && args.noticeId !== row.noticeId) throw new Error('任务已换到新的执行轮次，请刷新后操作')
+          const noticeId = row.noticeId
+          const reason = '用户暂停'
+          if (noticeId) {
+            cancelled.push(reference(cwd, channel, row, member))
+            const entry = this.turns.get(member.sessionId)
+            const turn = entry?.claims.get(row.id)?.ref.noticeId === noticeId ? entry.turn : undefined
+            endAttempt(row, noticeId, 'interrupted', turn, reason)
+          }
+          recordTaskAction(row, 'pause', reason, 'user')
+          row.status = 'paused'
+          row.manualPause = { noticeId }
+          row.noticeId = null
+          delete row.error
+          if (hasLiveChildren(channel, row)) row.waitingForChildren = true
+          return
+        }
         case 'cancel':
         case 'retry': {
           const row = channel.tasks.find(t => t.id === args.taskId)
           if (!row || ['done', 'delegated'].includes(row.status)) throw new Error('任务已结束')
-          if (args.op === 'retry' && row.status !== 'paused') throw new Error('只能继续待续任务')
+          if (args.op === 'retry') {
+            if (row.status !== 'paused') throw new Error('只能重发暂停的任务')
+            const member = activeMembers(channel).find(item => item.id === row.memberId)
+            if (!structuralTask(row) && !member) throw new Error('原执行成员已移除')
+            this.assertPausedTurnEnded(row, member)
+          }
           if (channel.rulesVersion === continuousRulesVersion) {
             if (args.op === 'cancel') {
               if (row.status === 'cancelled') return false
@@ -1968,8 +2003,10 @@ export class GroupModeService extends Service {
             return
           }
           if (args.op === 'cancel' && row.noticeId) cancelled.push(reference(cwd, channel, row, channel.members.find(m => m.id === row.memberId)))
-          if (args.op === 'retry') queueTask(row)
-          else {
+          if (args.op === 'retry') {
+            recordTaskAction(row, 'retry')
+            queueTask(row)
+          } else {
             row.status = 'cancelled'
             row.noticeId = null
             delete row.error
@@ -2000,6 +2037,20 @@ export class GroupModeService extends Service {
     if (args.op === 'rename-member') await this.syncMemberTitle(cwd, id, args.memberId)
     await this.clearCancelledNotices(cancelled)
     this.schedule(cwd, state)
+  }
+
+  assertPausedTurnEnded(row, member) {
+    const noticeId = row.manualPause?.noticeId
+    if (!noticeId || !member) return
+    const agent = this.agents.get(member.sessionId)
+    const entry = this.turns.get(member.sessionId)
+    const claim = entry?.claims.get(row.id)
+    if (this.notices.has(noticeId)
+      || agent && (pendingInputs(agent).some(input => input.id === noticeId)
+        || entry?.agent === agent && claim?.ref.noticeId === noticeId
+          && this.agents.turnBoundaryOf(agent.session).openTurnStartSeq === entry.start)) {
+      throw new Error('原任务的会话轮次还没结束，结束后可以重发或移交')
+    }
   }
 
   async clearCancelledNotices(cancelled) {
@@ -3117,6 +3168,7 @@ export class GroupModeService extends Service {
           return noticeChanged
         }
         if (!claim.read) throw new Error('先用 channel_read 查看受阻任务')
+        this.assertPausedTurnEnded(row, channel.members.find(item => item.id === row.memberId))
         if (row.discussionId) throw new Error('双人讨论棒次不能单独移交')
         const owner = activeMembers(channel).find(candidate => candidate.id === args.member_id && candidate.ready !== false)
         if (!owner) throw new Error('请选择已就绪的接手成员')

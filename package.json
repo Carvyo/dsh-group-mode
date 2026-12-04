@@ -1,6 +1,6 @@
 {
   "name": "dsh-group-mode",
-  "version": "0.3.3-rc.16",
+  "version": "0.3.3-rc.17",
   "license": "MIT",
   "type": "module",
   "description": "在 DSH 中用群聊式频道和任务单组织多会话协作。",
@@ -20,6 +20,7 @@
     "cordis.patch.yml",
     "locale",
     "icon.svg",
+    "CHANGELOG.md",
     "README.md",
     "README.en.md",
     "docs/preview.png"

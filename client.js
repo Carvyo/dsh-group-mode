@@ -285,7 +285,7 @@ window.__ModuleLoader__.load({
       .gc-activity-feed>.gc-roster-item{flex:none}
       .gc-activity-feed>.gc-small{white-space:nowrap}
       .gc-activity-feed .gc-activity-member.gc-button{
-        width:auto;max-width:205px;min-height:25px;padding:2px 6px;gap:5px;
+        width:auto;max-width:min(310px,calc(100cqi - 18px));min-height:25px;padding:2px 6px;gap:5px;
         background:var(--gc-tint);border-color:var(--gc-user-border);
       }
       .gc-activity-feed .gc-activity-member:hover{border-color:var(--gc-accent)}
@@ -387,6 +387,13 @@ window.__ModuleLoader__.load({
         box-shadow:0 4px 16px var(--gc-soft-shadow);
       }
       .gc-composer:focus-within{border-color:var(--gc-accent);box-shadow:0 0 0 2px var(--gc-tint)}
+      .gc-composer[data-broadcast]{border-color:var(--gc-warn)}
+      .gc-broadcast-notice{
+        display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap;
+        padding:5px 8px;margin-bottom:5px;border-radius:6px;background:var(--gc-warn-fill);color:var(--gc-warn);
+      }
+      .gc-broadcast-notice .gc-button{color:inherit;border-color:currentColor}
+      .gc-broadcast-notice-text{min-width:0;flex:1 1 145px}
       .gc-mention-editor{position:relative;min-width:0}
       .gc-composer textarea,.gc-mention-backdrop{
         box-sizing:border-box;width:100%;font:inherit;font-size:14px;line-height:1.45;
@@ -609,6 +616,11 @@ window.__ModuleLoader__.load({
       .gc-member-option-resets{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-inline-start:auto}
       .gc-discussion-turn{border-inline-start:2px solid var(--gc-border);padding:5px 0 5px 10px;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
       .gc-task-status[data-status="done"],.gc-task-status[data-status="completed"]{color:var(--gc-ok);background:var(--gc-ok-fill)}
+      .gc-suspect{color:var(--gc-warn);background:var(--gc-warn-fill);border-color:color-mix(in srgb,var(--gc-warn) 30%,transparent)}
+      .gc-activity-warning{flex:none}
+      .gc-activity-person .gc-live-status{display:flex;align-items:center;gap:4px}
+      .gc-live-action{min-width:0;overflow:hidden;text-overflow:ellipsis}
+      .gc-activity-duration{flex:none;font-variant-numeric:tabular-nums}
       .gc-task-status[data-status="waiting"],.gc-task-status[data-status="paused"]{color:var(--gc-warn);background:var(--gc-warn-fill)}
       .gc-task-status[data-status="delivering"]{color:var(--gc-accent-text);background:var(--gc-tint)}
       @container gc-reading (max-width:725px){
@@ -1018,6 +1030,17 @@ window.__ModuleLoader__.load({
         'activity.empty': '暂无执行中的任务',
         'activity.claiming': '正在领取任务',
         'activity.thinking': '正在思考',
+        'activity.tool': '正在调用 {name}',
+        'activity.approval': '等待审批',
+        'activity.processing': '正在处理',
+        'activity.suspected': '疑似异常',
+        'task.pause': '暂停任务',
+        'task.resend': '重发任务',
+        'task.manuallyPaused': '已暂停',
+        'task.stopping': '等待原会话结束',
+        'broadcast.enabled': '全员投递已开启',
+        'broadcast.scope': '本频道发出的消息会投递给所有成员。',
+        'broadcast.turnOff': '关闭全员投递',
         'activity.writing': '正在写入文件',
         'activity.writingFile': '正在写入 {file}',
         'activity.discussing': '正在与 {members} 讨论',
@@ -1194,6 +1217,17 @@ window.__ModuleLoader__.load({
         'activity.empty': 'No tasks running',
         'activity.claiming': 'Picking up a task',
         'activity.thinking': 'Thinking',
+        'activity.tool': 'Running {name}',
+        'activity.approval': 'Waiting for approval',
+        'activity.processing': 'Processing',
+        'activity.suspected': 'Possibly stalled',
+        'task.pause': 'Pause task',
+        'task.resend': 'Resend task',
+        'task.manuallyPaused': 'Paused',
+        'task.stopping': 'Waiting for the previous turn to end',
+        'broadcast.enabled': 'Send to everyone is on',
+        'broadcast.scope': 'Messages you send in this channel go to every member.',
+        'broadcast.turnOff': 'Turn off send to everyone',
         'activity.writing': 'Writing a file',
         'activity.writingFile': 'Writing {file}',
         'activity.discussing': 'Discussing with {members}',
@@ -3020,7 +3054,7 @@ window.__ModuleLoader__.load({
             h('strong', { className: 'gc-small' }, `任务操作记录（${selected.history.length}）`),
             selected.history.map((entry, index) => h('div', {
               key: `${entry.kind}-${entry.at ?? index}`, className: 'gc-small', style: { marginTop: 4 },
-            }, `${entry.kind === 'retry' ? '重试' : entry.kind === 'cancel' ? '取消' : entry.kind || '操作'}${timeLabel(entry.at) ? ` · ${timeLabel(entry.at)}` : ''}${entry.reason ? ` · ${entry.reason}` : ''}`)),
+            }, `${entry.kind === 'retry' ? textFor(ctx, 'task.resend') : entry.kind === 'pause' ? textFor(ctx, 'task.pause') : entry.kind === 'cancel' ? '取消' : entry.kind || '操作'}${timeLabel(entry.at) ? ` · ${timeLabel(entry.at)}` : ''}${entry.reason ? ` · ${entry.reason}` : ''}`)),
           ) : null,
           result ? h('p', null, h('strong', null, '已公开提交：'), result.text) : null,
           h('div', { className: 'gc-row', style: { justifyContent: 'flex-end', marginTop: 14 } },
@@ -3132,8 +3166,9 @@ window.__ModuleLoader__.load({
       const unresolved = dependencies.filter(row => !['done', 'completed'].includes(row.status))
       const structural = Boolean(task.treeRootId && (task.kind === 'request' || task.kind === 'submission'
         || task.kind === 'discussion' && !task.planningStage))
+      const stopping = task.status === 'paused' && props.activities?.has(task.manualPause?.noticeId)
       const retryable = task.status === 'paused' && (structural ? task.handoff?.status === 'failed'
-        : !task.treeRootId || !task.waitingForChildren && unresolved.length === 0)
+        : !task.waitingForChildren && unresolved.length === 0)
       const waitingForChildren = Boolean(task.waitingForChildren)
       const hasChildren = (channel.tasks ?? []).some(child => child.parentId === task.id)
       const hasDiscussions = (channel.discussions ?? []).some(discussion => discussion.taskId === task.id)
@@ -3287,7 +3322,7 @@ window.__ModuleLoader__.load({
           h('strong', { className: 'gc-small' }, `任务操作记录（${task.history.length}）`),
           task.history.map((entry, index) => h('div', {
             key: `${entry.kind}-${entry.at ?? index}`, className: 'gc-small', style: { marginTop: 4 },
-          }, `${entry.kind === 'retry' ? '重试' : entry.kind === 'cancel' ? '取消' : entry.kind || '操作'}${timeLabel(entry.at) ? ` · ${timeLabel(entry.at)}` : ''}${entry.reason ? ` · ${entry.reason}` : ''}`)),
+          }, `${entry.kind === 'retry' ? textFor(ctx, 'task.resend') : entry.kind === 'pause' ? textFor(ctx, 'task.pause') : entry.kind === 'cancel' ? '取消' : entry.kind || '操作'}${timeLabel(entry.at) ? ` · ${timeLabel(entry.at)}` : ''}${entry.reason ? ` · ${entry.reason}` : ''}`)),
         ) : null,
         h(HandoffChain, { ctx, channel, task, onOpenTask, onJump }),
         (channel.discussions ?? []).filter(item => item.taskId === task.id).map(item => h(DiscussionDetails, {
@@ -3295,9 +3330,10 @@ window.__ModuleLoader__.load({
         })),
         h('div', { className: 'gc-task-actions' },
           retryable ? h('button', {
-            type: 'button', className: 'gc-button', disabled: busy,
+            type: 'button', className: 'gc-button', disabled: busy || stopping,
             onClick: () => { void run({ op: 'retry', taskId: task.id }) },
-          }, '重试任务') : null,
+          }, structural ? '重试任务' : textFor(ctx, 'task.resend')) : null,
+          stopping ? h('span', { className: 'gc-small', role: 'status' }, textFor(ctx, 'task.stopping')) : null,
           ACTIVE_STATUS.includes(task.status) ? h(React.Fragment, null,
             h('input', {
               className: 'gc-input', placeholder: textFor(ctx, 'cancel.reason'),
@@ -3323,7 +3359,7 @@ window.__ModuleLoader__.load({
                 onChange: event => setTransferReason(event.target.value),
               }),
               h('button', {
-                type: 'button', className: 'gc-button', disabled: busy || !transferTarget,
+                type: 'button', className: 'gc-button', disabled: busy || stopping || !transferTarget,
                 onClick: async () => {
                   if (await run({ op: 'transfer', taskId: task.id, memberId: transferTarget, ...(transferReason.trim() ? { reason: transferReason.trim() } : {}) })) {
                     setTransferTarget('')
@@ -3425,7 +3461,9 @@ window.__ModuleLoader__.load({
       const progress = submissionProgress(tree, task)
       const waits = task.status === 'paused' && !task.error && task.blockedBy?.length
       const status = !archived && (waits || CLOSED_STATUS.includes(task.status) && tree.active.has(task.id))
-        ? (task.kind === 'submission' ? '等待结果' : '等待前置工作') : statusLabel(task.status)
+        ? (task.kind === 'submission' ? '等待结果' : '等待前置工作')
+        : task.status === 'paused' && task.manualPause ? textFor(ctx, 'task.manuallyPaused') : statusLabel(task.status)
+      const suspected = task.status === 'delivering' && suspectedActivity(detailProps.activities?.get(task.noticeId), now)
       const discussion = (channel.discussions ?? []).find(item => item.taskId === task.id)
       const timing = archived ? null : taskTiming(channel, task, attemptsOf(channel, task), now)
       const running = task.status === 'delivering' && timing?.hasExecution
@@ -3448,6 +3486,8 @@ window.__ModuleLoader__.load({
               h('span', { className: 'gc-dot', style: { background: statusTone(task.status) } }),
               h('span', { className: 'gc-small' }, [owner, rowKind].filter(Boolean).join(' · ') || '成员'),
               h('span', { className: 'gc-badge gc-task-status', 'data-status': task.status }, status),
+              suspected ? h('span', { className: 'gc-badge gc-suspect', 'data-gc-suspect': 'task' },
+                textFor(ctx, 'activity.suspected')) : null,
               progress ? h('span', { className: 'gc-badge', 'data-gc-submission-progress': progress }, progress) : null,
               stamp ? h('span', { className: 'gc-small' }, stamp) : null,
               task.cancellation ? h('span', { className: 'gc-badge' }, textFor(ctx, 'cancel.byUser')) : null,
@@ -3460,6 +3500,10 @@ window.__ModuleLoader__.load({
               type: 'button', className: 'gc-button', 'aria-expanded': open,
               'aria-controls': id + '-branches', onClick: () => treeUi.toggleBranch(task.id),
             }, open ? '收起子任务' : '展开子任务') : null,
+            !archived && (task.status === 'delivering' || task.status === 'queued') ? h('button', {
+              type: 'button', className: 'gc-button', disabled: busy,
+              onClick: () => { void detailProps.run({ op: 'pause', taskId: task.id, noticeId: task.noticeId ?? null }) },
+            }, textFor(ctx, 'task.pause')) : null,
             !archived && discussion ? h('button', {
               type: 'button', className: 'gc-button', 'aria-expanded': Boolean(treeUi.turnsOpen[task.id]),
               onClick: () => treeUi.toggleTurns(task.id),
@@ -3494,6 +3538,8 @@ window.__ModuleLoader__.load({
         return priority(left) - priority(right)
       })
       const now = useNow(ordered.length > 0)
+      const suspected = (props.channel.tasks ?? []).some(task => task.status === 'delivering'
+        && suspectedActivity(props.activities.get(task.noticeId), now))
       return h('div', {
         ref: treeUi.rootRef, className: 'gc-strip', role: 'region', 'aria-label': '频道任务', 'data-active': Boolean(ordered.length),
       },
@@ -3501,6 +3547,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'gc-strip-counts' },
             h('strong', null, '进行中任务 ' + ordered.length),
             ordered.length ? h('span', { className: 'gc-small' }, statusSummary(ordered)) : null,
+            suspected ? h('span', { className: 'gc-badge gc-suspect', 'data-gc-suspect': 'task-list' },
+              textFor(props.ctx, 'activity.suspected')) : null,
           ),
           h('div', { className: 'gc-strip-actions' },
             h('button', { type: 'button', className: 'gc-button', onClick: onOpenHistory }, '任务历史'),
@@ -4136,56 +4184,124 @@ window.__ModuleLoader__.load({
       return { id: call.callId, file: name?.replace(/[\u0000-\u001f\u007f]/gu, '') }
     }
 
-    function MemberActivityStatus({ ctx, member, task, running }) {
-      const [writing, setWriting] = React.useState(null)
+    const THINKING_WARNING_MS = 5 * 60 * 1000
+
+    function suspectedActivity(phase, now) {
+      return phase?.kind === 'thinking' && now - phase.since >= THINKING_WARNING_MS
+    }
+
+    function TaskActivityFollow({ ctx, member, noticeId, receiptTurn, reportActivity }) {
+      const knownTurn = React.useRef(receiptTurn)
+      knownTurn.current = receiptTurn
       React.useEffect(() => {
-        if (!task.noticeId || typeof ctx.remote.session?.follow !== 'function') return
+        if (typeof ctx.remote.session?.follow !== 'function') return
         const controller = new AbortController()
-        let channelTurn = false
-        const writes = new Map()
+        const tools = new Map()
+        const approvals = new Map()
+        let turn = null, owned = false, processingSince = null, thinking = null, published = null
+        const clearStep = () => {
+          tools.clear()
+          approvals.clear()
+          processingSince = thinking = null
+        }
         const observe = event => {
-          switch (event.type) {
+          const { type, data, time } = event
+          switch (type) {
             case 'turn/start':
+              turn = data.turn
+              owned = false
+              clearStep()
+              break
             case 'turn/end':
-              channelTurn = false
-              writes.clear()
+              turn = null
+              owned = false
+              clearStep()
+              break
+            case 'step/start':
+              turn = data.turn
+              clearStep()
+              thinking = time
+              break
+            case 'step/end':
+              clearStep()
               break
             case 'user/message':
-              if (event.data?.id === task.noticeId && event.data.source?.kind === 'group-channel-task') channelTurn = true
+              if (data.id === noticeId && data.source?.kind === 'group-channel-task') owned = true
+              break
+            case 'assistant/message':
+            case 'assistant/attempt':
+              if (data.turn === turn) {
+                thinking = null
+                processingSince = time
+              }
+              break
+            case 'llm/retry-started':
+              if (data.turn === turn) thinking = time
+              break
+            case 'tool/call':
+              if (data.turn === turn) {
+                const write = writeActivity(event)
+                tools.set(data.callId, { kind: write ? 'writing' : 'tool', since: time, file: write?.file, name: data.name })
+              }
               break
             case 'tool/result':
-              writes.delete(event.data?.callId)
+              if (tools.delete(data.message?.toolCallId)) processingSince = time
               break
-            case 'tool/call': {
-              const write = channelTurn ? writeActivity(event) : null
-              if (write) writes.set(write.id, write)
+            case 'approval/asked':
+              approvals.set(data.id, { kind: 'approval', since: time })
               break
-            }
+            case 'approval/decided':
+              approvals.delete(data.id)
+              break
           }
         }
         const watch = async () => {
           try {
             for await (const frame of ctx.remote.session.follow({
-              address: { kind: 'session', sessionId: member.sessionId }, maxMessages: 4,
+              address: { kind: 'session', sessionId: member.sessionId }, maxMessages: 16,
+              turnWindow: { minMessages: 1, minTurns: 1 },
             }, controller.signal)) {
               if (controller.signal.aborted) break
               if (frame.type === 'snapshot') frame.records.forEach(row => observe(row.event))
               if (frame.type === 'event') observe(frame.event)
-              setWriting(Array.from(writes.values()).at(-1) ?? null)
+              const inTaskTurn = turn !== null && (owned || knownTurn.current === turn)
+              const phase = !inTaskTurn ? null : Array.from(approvals.values()).at(-1)
+                ?? Array.from(tools.values()).at(-1)
+                ?? (thinking !== null ? { kind: 'thinking', since: thinking } : { kind: 'processing', since: processingSince })
+              if (published?.kind === phase?.kind && published?.since === phase?.since
+                && published?.name === phase?.name && published?.file === phase?.file) continue
+              published = phase
+              reportActivity(noticeId, phase)
             }
           } catch {
-            if (!controller.signal.aborted) setWriting(null)
+            // The channel controls still work when the native session stream is unavailable.
+          } finally {
+            if (!controller.signal.aborted) reportActivity(noticeId, null)
           }
         }
         void watch()
-        return () => controller.abort()
-      }, [ctx, member.sessionId, task.noticeId])
-      return writing
-        ? (writing.file ? textFor(ctx, 'activity.writingFile', { file: writing.file }) : textFor(ctx, 'activity.writing'))
-        : (running ? textFor(ctx, 'activity.thinking') : textFor(ctx, 'activity.claiming'))
+        return () => {
+          controller.abort()
+          reportActivity(noticeId, null)
+        }
+      }, [ctx, member.sessionId, noticeId, reportActivity])
+      return null
     }
 
-    function ChannelActivity({ ctx, channel, sessions, members, avatarIndexes, busy, error, run, collapsed, onToggle }) {
+    function MemberActivityStatus({ ctx, phase, now }) {
+      const label = phase?.kind === 'writing' && phase.file
+        ? textFor(ctx, 'activity.writingFile', { file: phase.file })
+        : phase?.kind === 'tool'
+          ? textFor(ctx, 'activity.tool', { name: phase.name })
+          : textFor(ctx, 'activity.' + (phase?.kind ?? 'claiming'))
+      return h(React.Fragment, null,
+        h('span', { className: 'gc-live-action', title: label }, label),
+        Number.isFinite(phase?.since) ? h('span', { className: 'gc-activity-duration' },
+          '· ' + durationLabel(Math.max(0, now - phase.since), ctx)) : null,
+      )
+    }
+
+    function ChannelActivity({ ctx, channel, activities, members, avatarIndexes, busy, error, run, collapsed, onToggle }) {
       const { trigger, popover, id, open } = useAnchoredPopover('below')
       const tasks = channel.tasks ?? []
       const activity = new Map()
@@ -4207,25 +4323,30 @@ window.__ModuleLoader__.load({
           if (!activity.has(id)) activity.set(id, { label: textFor(ctx, 'activity.planning'), title: task.goal })
         }
       }
+      const now = useNow(activities.size > 0)
       for (const task of tasks) {
-        if (task.status === 'delivering' && !task.discussionId && !activity.get(task.memberId)?.label) {
-          activity.set(task.memberId, { task })
-        }
+        const noticeId = task.status === 'delivering' ? task.noticeId
+          : task.status === 'paused' ? task.manualPause?.noticeId : null
+        if (!noticeId && task.status !== 'delivering') continue
+        const phase = activities.get(noticeId)
+        if (task.status === 'paused' && !phase) continue
+        const detail = activity.get(task.memberId) ?? {}
+        if (!detail.task || suspectedActivity(phase, now)) activity.set(task.memberId, { ...detail, task, phase })
       }
       const count = members.filter(member => activity.has(member.id)).length
+      const suspected = members.some(member => suspectedActivity(activity.get(member.id)?.phase, now))
       const label = textFor(ctx, 'activity.name')
       const summary = count ? textFor(ctx, 'activity.count', { count }) : textFor(ctx, 'activity.empty')
       const feedId = id + '-feed'
       const toggleLabel = collapsed ? textFor(ctx, 'activity.expand') : textFor(ctx, 'activity.collapse')
       const renderMember = (member, compact = false) => {
         const detail = activity.get(member.id)
-        const task = detail?.task
-        const status = task ? h(MemberActivityStatus, {
-          key: task.noticeId ?? task.id, ctx, member, task, running: sessions.byId[member.sessionId]?.running,
-        }) : detail?.label
+        const status = detail?.task
+          ? h(MemberActivityStatus, { ctx, phase: detail.phase, now })
+          : detail?.label
         return h(MemberMenu, {
           key: member.id, ctx, channel, member, avatarIndex: avatarIndexes.get(member.id), busy, error, run,
-          activity: { status, title: detail?.title, compact },
+          activity: { status, title: detail?.title ?? detail?.label, compact, suspected: suspectedActivity(detail?.phase, now) },
           onOpenSession: compact ? undefined : () => popover.current.hidePopover(),
         })
       }
@@ -4239,6 +4360,8 @@ window.__ModuleLoader__.load({
             h('span', { className: 'gc-activity-icon', 'aria-hidden': true }),
             h('span', { className: 'gc-activity-label' }, label),
             count ? h('span', { className: 'gc-badge', 'aria-hidden': true }, count > 99 ? '99+' : count) : null,
+            suspected && collapsed ? h('span', { className: 'gc-badge gc-suspect', 'data-gc-suspect': 'member-list' },
+              textFor(ctx, 'activity.suspected')) : null,
           ),
           h('button', {
             type: 'button', className: 'gc-button gc-activity-toggle',
@@ -4491,9 +4614,11 @@ window.__ModuleLoader__.load({
           h(MemberAvatar, { name: messageAuthor ?? member.name, index: avatarIndex }),
           messageAuthor ? null : activity ? h('span', { className: 'gc-activity-person' },
             h('strong', null, member.name),
-            activity.status ? h('span', { id: statusId, className: 'gc-small', title: activity.title }, activity.status) : null,
+            activity.status ? h('span', { id: statusId, className: 'gc-small gc-live-status', title: activity.title }, activity.status) : null,
           ) : h('span', { className: 'gc-roster-name' }, member.name),
-          activity?.status ? h('span', { className: 'gc-activity-dot', 'aria-hidden': true }) : null,
+          activity?.suspected ? h('span', { className: 'gc-badge gc-suspect gc-activity-warning', 'data-gc-suspect': 'member' },
+            textFor(ctx, 'activity.suspected'))
+            : activity?.status ? h('span', { className: 'gc-activity-dot', 'aria-hidden': true }) : null,
           labels.length ? h('span', { className: 'gc-badge' }, labels[0]) : null,
           h('span', { className: 'gc-roster-chevron', 'aria-hidden': true }),
         ),
@@ -4961,6 +5086,16 @@ window.__ModuleLoader__.load({
       const picks = channel ? filePicks[channel.id] ?? [] : []
       const uploads = channel ? uploadsByChannel[channel.id] ?? [] : []
       const taskTree = React.useMemo(() => buildTaskTree(channel), [channel])
+      const [activities, setActivities] = React.useState(() => new Map())
+      const reportActivity = React.useCallback((noticeId, phase) => {
+        setActivities(current => {
+          if (!phase && !current.has(noticeId)) return current
+          const next = new Map(current)
+          if (phase) next.set(noticeId, phase)
+          else next.delete(noticeId)
+          return next
+        })
+      }, [])
       // Keep removed members in the color order so the remaining colors stay stable.
       const avatarIndexes = React.useMemo(() => new Map((channel?.members ?? [])
         .map((member, index) => [member.id, index])), [channel?.members])
@@ -5306,7 +5441,7 @@ window.__ModuleLoader__.load({
 
       const taskArea = h('div', { key: 'tasks', className: 'gc-task-area', hidden: visibleTaskPosition === 'hidden' },
         h(TaskDock, {
-          ctx: props.ctx, channel, tree: taskTree, taskJump, cwd, onOpenFile: openFile, busy, run: command,
+          ctx: props.ctx, channel, tree: taskTree, taskJump, cwd, onOpenFile: openFile, busy, run: command, activities,
           answers: questionAnswers, setDraftAnswer, cancelReasons, setCancelReason, answerIds, cancelIds,
           onJump: messageId => returnToSource(channel.id, messageId), onOpenTask: openTreeTask,
           onOpenHistory: () => { setTaskJump(null); setHistoryOpen(true) },
@@ -5318,6 +5453,15 @@ window.__ModuleLoader__.load({
         'data-focus-view': focus ? focusTasks ? 'tasks' : 'messages' : undefined,
         'data-task-position': visibleTaskPosition,
       },
+        (channel.tasks ?? []).map(task => {
+          const member = membersById.get(task.memberId)
+          const noticeId = task.status === 'delivering' ? task.noticeId
+            : task.status === 'paused' && sessions.byId[member?.sessionId]?.running ? task.manualPause?.noticeId : null
+          return member && noticeId ? h(TaskActivityFollow, {
+            key: noticeId, ctx: props.ctx, member, noticeId, reportActivity,
+            receiptTurn: task.receipts?.find(item => item.noticeId === noticeId)?.turn,
+          }) : null
+        }),
         h('div', { className: 'gc-shell-narrow' },
           h('aside', { id: navigationId, className: 'gc-sidebar', hidden: navigationCollapsed, 'aria-label': '频道与成员' },
             h('div', { className: 'gc-sidebar-top' },
@@ -5379,7 +5523,7 @@ window.__ModuleLoader__.load({
                     channel.instructions || row.workspaceName),
                 ),
                 h(ChannelActivity, {
-                  key: channel.id, ctx: props.ctx, channel, sessions, members, avatarIndexes, busy, error, run: command,
+                  key: channel.id, ctx: props.ctx, channel, activities, members, avatarIndexes, busy, error, run: command,
                   collapsed: appearance.activityCollapsed,
                   onToggle: () => setChannelAppearance(channel.id, { activityCollapsed: !appearance.activityCollapsed }),
                 }),
@@ -5525,7 +5669,17 @@ window.__ModuleLoader__.load({
               ),
               visibleTaskPosition === 'composer' ? taskArea : null,
               h('footer', { className: 'gc-footer', hidden: focusTasks },
-                h('div', { className: 'gc-composer', onPaste: pasteFiles },
+                h('div', { className: 'gc-composer', 'data-broadcast': allMembers || undefined, onPaste: pasteFiles },
+                  allMembers ? h('div', { className: 'gc-broadcast-notice' },
+                    h('div', { className: 'gc-broadcast-notice-text', role: 'status' },
+                      h('strong', null, textFor(props.ctx, 'broadcast.enabled')),
+                      ' · ' + textFor(props.ctx, 'broadcast.scope'),
+                    ),
+                    h('button', {
+                      type: 'button', className: 'gc-button', disabled: busy,
+                      onClick: () => setChannelBroadcast(channel.id, false),
+                    }, textFor(props.ctx, 'broadcast.turnOff')),
+                  ) : null,
                   h(UploadChips, { ctx: props.ctx, uploads, onRemove: removeUpload, busy }),
                   h(SelectedFileChips, {
                     ctx: props.ctx, cwd, files: picks,

@@ -41,6 +41,7 @@ window.__ModuleLoader__.load({
         box-sizing:border-box;flex:0 0 clamp(158px,22%,210px);min-width:0;padding:14px 11px;overflow:auto;
         background:var(--gc-rail);border-inline-end:1px solid var(--gc-divider);
       }
+      .gc-sidebar[hidden]{display:none}
       .gc-sidebar-top,.gc-sidebar-label,.gc-header,.gc-header-actions,.gc-identity,.gc-footer-bar{
         display:flex;align-items:center;gap:10px;min-width:0;
       }
@@ -75,12 +76,12 @@ window.__ModuleLoader__.load({
         color:var(--gc-accent-text);background:var(--gc-tint);border-color:var(--gc-user-border);
       }
       .gc-roster-entry[aria-expanded="true"] .gc-roster-chevron{color:inherit;transform:translateY(2px) rotate(225deg)}
-      .gc-member-menu{
+      .gc-member-menu,.gc-activity-panel{
         position:fixed;inset:auto;box-sizing:border-box;margin:0;padding:0;
         overflow:hidden;border:1px solid var(--gc-border);border-radius:12px;
         background:var(--gc-surface);color:var(--gc-ink);font:inherit;box-shadow:0 12px 36px var(--gc-shadow);
       }
-      .gc-member-menu:popover-open{display:flex;flex-direction:column}
+      .gc-member-menu:popover-open,.gc-activity-panel:popover-open{display:flex;flex-direction:column}
       .gc-member-menu-heading,.gc-member-menu-actions{display:flex;align-items:center;gap:8px;flex:none;background:var(--gc-panel)}
       .gc-member-menu-heading{padding:9px 10px 9px 12px;border-bottom:1px solid var(--gc-divider)}
       .gc-member-menu-heading strong{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -116,6 +117,17 @@ window.__ModuleLoader__.load({
         background:var(--gc-surface);
       }
       .gc-identity{flex:1 1 170px;gap:11px}
+      .gc-identity .gc-navigation-toggle{
+        flex:none;display:grid;place-items:center;width:31px;min-height:30px;padding:0;background:transparent;
+      }
+      .gc-navigation-icon{
+        box-sizing:border-box;width:15px;height:13px;border:1px solid currentColor;border-radius:3px;
+      }
+      .gc-navigation-icon::before{
+        content:"";display:block;box-sizing:border-box;width:5px;height:100%;
+        border-inline-end:1px solid currentColor;
+      }
+      .gc-navigation-toggle[aria-expanded="true"] .gc-navigation-icon::before{background:var(--gc-user-border)}
       .gc-header .gc-channel-mark{
         background:linear-gradient(145deg,light-dark(#486be0,#5576e7),var(--gc-solid));color:white;
         box-shadow:0 2px 7px var(--gc-soft-shadow), inset 0 1px #ffffff30;
@@ -198,8 +210,6 @@ window.__ModuleLoader__.load({
       }
       .gc-main[data-gc-reading]{
         container:gc-reading / inline-size;background:var(--gc-canvas);
-        --gc-reading-edge:36px;
-        --gc-track-width:min(var(--gc-user-width,clamp(860px,72cqi,1280px)),calc(100cqi - 2 * var(--gc-reading-edge)));
       }
       .gc-message-area{position:relative;display:flex;flex:1;min-height:64px;min-width:0}
       .gc-reading-column{box-sizing:border-box;width:var(--gc-track-width);max-width:100%;margin-inline:auto;min-height:100%}
@@ -229,7 +239,7 @@ window.__ModuleLoader__.load({
       }
       .gc-message[data-kind="result"]{border-inline-start:3px solid color-mix(in srgb,var(--gc-ok) 55%,var(--gc-surface))}
       .gc-message[data-kind="assignment"]{background:var(--gc-tint);border-inline-start:3px solid var(--gc-accent)}
-      .gc-message[data-kind="assignment"] .gc-message-meta .gc-badge,.gc-message .gc-dispatch-target{
+      .gc-message[data-kind="assignment"] .gc-message-meta>.gc-badge,.gc-message .gc-dispatch-target{
         color:var(--gc-accent-text);background:var(--gc-tint);max-width:100%;overflow-wrap:anywhere;
       }
       .gc-dispatch-target{display:inline-block;margin-top:6px;font-weight:650}
@@ -239,23 +249,92 @@ window.__ModuleLoader__.load({
       .gc-message[data-kind="question"]:not([data-question-closed]){border-inline-start:3px solid var(--gc-warn);background:var(--gc-warn-fill)}
       .gc-mine{margin-inline:auto 0;max-width:88%;background:var(--gc-user);border-color:var(--gc-user-border);border-radius:15px 6px 15px 15px}
       .gc-message-meta{display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap;margin-bottom:7px}
-      .gc-message-meta .gc-badge{margin-inline-start:0}
-      .gc-message-meta .gc-avatar{position:absolute;inset-inline-start:-36px;inset-block-start:1px;width:27px;height:27px;border-radius:9px}
+      .gc-message-meta>.gc-badge{margin-inline-start:0}
+      .gc-message-avatar{
+        position:absolute;inset-inline-start:-36px;inset-block-start:1px;width:27px;height:27px;border-radius:9px;
+      }
+      .gc-message-avatar>.gc-avatar,.gc-message-avatar-trigger>.gc-avatar{width:100%;height:100%;border-radius:inherit}
+      .gc-message-avatar-trigger{
+        position:relative;display:grid;place-items:center;width:100%;height:100%;padding:0;border:0;
+        border-radius:inherit;background:transparent;cursor:pointer;
+      }
+      .gc-message-avatar-trigger:hover,.gc-message-avatar-trigger[aria-expanded="true"]{
+        outline:1px solid var(--gc-accent);outline-offset:1px;
+      }
+      .gc-message-avatar-trigger:focus-visible{outline:2px solid var(--gc-accent);outline-offset:2px}
+      .gc-message-avatar-trigger .gc-roster-chevron{
+        position:absolute;inset-inline-end:-1px;inset-block-end:0;width:5px;height:5px;margin:0;color:var(--gc-accent-text);
+      }
+      .gc-message-avatar-trigger[aria-expanded="true"] .gc-roster-chevron{transform:translateY(1px) rotate(225deg)}
       .gc-author{font-weight:680;color:var(--gc-ink)}
       .gc-message-time{color:var(--gc-muted);font-size:11px;margin-inline-start:auto;font-variant-numeric:tabular-nums}
-      .gc-message[data-kind="result"] .gc-message-meta .gc-badge{background:var(--gc-ok-fill);color:var(--gc-ok)}
-      .gc-message[data-kind="question"]:not([data-question-closed]) .gc-message-meta .gc-badge{background:var(--gc-warn-fill);color:var(--gc-warn)}
+      .gc-message[data-kind="result"] .gc-message-meta>.gc-badge{background:var(--gc-ok-fill);color:var(--gc-ok)}
+      .gc-message[data-kind="question"]:not([data-question-closed]) .gc-message-meta>.gc-badge{background:var(--gc-warn-fill);color:var(--gc-warn)}
       .gc-message[data-highlighted='true']{outline:2px solid var(--gc-accent);outline-offset:2px}
       .gc-message-links .gc-link:active{background:var(--gc-tint);transform:translateY(1px)}
       .gc-jump-feedback{min-height:25px;margin:0;padding:4px 13px;color:var(--gc-accent-text);background:var(--gc-tint);font-size:12px}
-      .gc-activity{
-        display:flex;gap:8px;align-items:center;padding:5px clamp(12px,2.5cqi,28px);min-height:28px;overflow:auto;
-        border-bottom:1px solid var(--gc-divider);background:var(--gc-surface);font-size:11px;scrollbar-width:thin;
+      .gc-activity-controls{display:flex;align-items:center;gap:4px;flex:none;margin-inline-start:auto}
+      .gc-activity-toggle.gc-button{display:grid;place-items:center;flex:none;width:27px;min-height:30px;padding:0}
+      .gc-activity-toggle .gc-roster-chevron{margin:0}
+      .gc-activity-toggle[aria-expanded="true"] .gc-roster-chevron{transform:translateY(2px) rotate(225deg)}
+      .gc-activity-feed{
+        display:flex;align-items:center;gap:5px;flex:0 1 auto;min-width:84px;max-width:min(24cqi,340px);
+        overflow-x:auto;overscroll-behavior-inline:contain;padding:3px;scrollbar-width:thin;
       }
-      .gc-activity-label{flex:none;color:var(--gc-muted);font-weight:650}
-      .gc-activity-item{display:flex;align-items:center;gap:4px;flex:none;max-width:100%;padding:2px 6px;border-radius:5px;background:var(--gc-tint);white-space:nowrap}
-      .gc-activity-item span:last-child{min-width:0;text-overflow:ellipsis;overflow:hidden}
+      .gc-activity-feed[hidden],.gc-activity-feed>.gc-roster-item[hidden]{display:none}
+      .gc-activity-feed>.gc-roster-item{flex:none}
+      .gc-activity-feed>.gc-small{white-space:nowrap}
+      .gc-activity-feed .gc-activity-member.gc-button{
+        width:auto;max-width:205px;min-height:25px;padding:2px 6px;gap:5px;
+        background:var(--gc-tint);border-color:var(--gc-user-border);
+      }
+      .gc-activity-feed .gc-activity-member:hover{border-color:var(--gc-accent)}
+      .gc-activity-feed .gc-avatar{width:18px;height:18px;border-radius:5px;font-size:10px}
+      .gc-activity-feed .gc-activity-person{display:flex;align-items:center;gap:4px}
+      .gc-activity-feed .gc-activity-person>strong{max-width:75px;flex:none}
+      .gc-activity-feed .gc-roster-chevron{display:none}
+      .gc-activity-trigger.gc-button{
+        display:inline-flex;align-items:center;gap:5px;flex:none;min-height:30px;
+        padding:3px 7px;white-space:nowrap;background:var(--gc-surface);
+      }
+      .gc-activity-trigger[data-active="true"],.gc-activity-trigger[aria-expanded="true"]{
+        color:var(--gc-accent-text);background:var(--gc-tint);border-color:var(--gc-user-border);
+      }
+      .gc-activity-trigger .gc-badge{margin:0;padding:0 4px}
+      .gc-activity-icon{
+        display:inline-block;flex:none;width:15px;height:13px;
+        background:
+          linear-gradient(currentColor,currentColor) 1px 8px / 2px 4px,
+          linear-gradient(currentColor,currentColor) 6px 2px / 2px 10px,
+          linear-gradient(currentColor,currentColor) 11px 5px / 2px 7px;
+        background-repeat:no-repeat;
+      }
+      .gc-activity-heading{
+        display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;
+        padding:7px 9px 7px 13px;background:var(--gc-panel);border-bottom:1px solid var(--gc-divider);
+      }
+      .gc-activity-heading .gc-button{padding:0 6px}
+      .gc-activity-list{min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px;scrollbar-width:thin}
+      .gc-activity-list>.gc-small{margin:2px 6px 6px}
+      .gc-activity-member.gc-button{
+        display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:38px;
+        padding:5px 6px;text-align:start;background:transparent;border-color:transparent;
+      }
+      .gc-activity-member:hover:not(:disabled),.gc-activity-member[aria-expanded="true"]{
+        background:var(--gc-tint);border-color:var(--gc-user-border);
+      }
+      .gc-activity-person{display:grid;flex:1;min-width:0}
+      .gc-activity-person>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .gc-activity-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--gc-accent)}
+      @container gc-reading (max-width:1130px){
+        .gc-header .gc-identity{width:100%;flex-wrap:wrap;row-gap:3px}
+        .gc-header .gc-header-main{flex:1}
+        .gc-activity-feed{flex:1 0 100%;max-width:none}
+      }
+      @container gc-reading (max-width:980px){
+        .gc-activity-trigger .gc-activity-label{display:none}
+        .gc-activity-trigger.gc-button{justify-content:center;min-width:30px;padding-inline:5px}
+      }
       .gc-history-title{font-size:13px;line-height:1.35;font-weight:670;margin:0 0 5px;overflow-wrap:anywhere}
       .gc-history-assignments{margin-top:12px}
       .gc-history-assignments>summary{cursor:pointer;font-weight:650}
@@ -272,12 +351,34 @@ window.__ModuleLoader__.load({
       .gc-empty p{max-width:min(100%,25em);padding-inline:10px;margin:0;text-wrap:balance}
       .gc-empty .gc-button{margin-top:5px}
       .gc-main>.gc-error{margin:6px 14px}
-      .gc-footer{
-        box-sizing:border-box;min-width:0;flex:0 0 auto;
-        width:var(--gc-track-width);margin-inline:auto;padding-bottom:12px;
+      .gc-workspace{
+        display:grid;flex:1;min-width:0;min-height:0;
+        --gc-reading-span:100cqi;
+        --gc-reading-edge:36px;
+        --gc-reading-default:clamp(860px,72cqi,1280px);
+        --gc-track-width:min(var(--gc-user-width,var(--gc-reading-default)),calc(var(--gc-reading-span) - 2 * var(--gc-reading-edge)));
+        grid-template:"tasks" minmax(0,auto) "messages" minmax(48px,1fr) "composer" auto / minmax(0,1fr);
       }
-      @container gc-reading (max-width:900px){
-        .gc-reading-column,.gc-footer{width:calc(100cqi - 24px)}
+      .gc-wrap[data-task-position="composer"] .gc-workspace{
+        grid-template:"messages" minmax(48px,1fr) "tasks" minmax(0,auto) "composer" auto / minmax(0,1fr);
+      }
+      .gc-wrap[data-task-position="hidden"] .gc-workspace{
+        grid-template:"messages" minmax(48px,1fr) "composer" auto / minmax(0,1fr);
+      }
+      .gc-wrap[data-task-position="full"] .gc-workspace{
+        grid-template:"tasks" minmax(0,1fr) / minmax(0,1fr);
+      }
+      .gc-wrap[data-appearance="focus"] .gc-workspace{--gc-reading-default:clamp(640px,80cqi,920px)}
+      .gc-workspace .gc-message-area{grid-area:messages;min-height:0}
+      .gc-workspace .gc-task-area{grid-area:tasks;min-height:0}
+      .gc-workspace .gc-footer{grid-area:composer}
+      .gc-task-area,.gc-footer{
+        box-sizing:border-box;min-width:0;flex:0 0 auto;
+        width:var(--gc-track-width);margin-inline:auto;
+      }
+      .gc-footer{padding-bottom:12px}
+      @container gc-reading (max-width:820px){
+        .gc-workspace{--gc-reading-edge:12px;--gc-track-width:calc(var(--gc-reading-span) - 24px)}
         .gc-width-handle{display:none}
       }
       .gc-composer{
@@ -287,8 +388,13 @@ window.__ModuleLoader__.load({
       }
       .gc-composer:focus-within{border-color:var(--gc-accent);box-shadow:0 0 0 2px var(--gc-tint)}
       .gc-composer textarea{
-        resize:vertical;min-height:42px;max-height:260px;border:none;background:transparent;padding:7px 8px;font-size:14px;
+        resize:none;line-height:1.45;min-height:calc(2lh + 14px);
+        max-height:max(calc(2lh + 14px),min(calc(12lh + 14px),34dvh));
+        border:none;background:transparent;padding:7px 8px;font-size:14px;overflow-y:auto;
       }
+      .gc-composer textarea:not([data-height-locked]){field-sizing:content}
+      .gc-composer textarea[data-height-locked]{height:calc(2lh + 14px)}
+
       .gc-composer textarea:focus-visible{outline:none}
       .gc-composer-hint{text-align:end;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .gc-footer-bar{flex-wrap:wrap;gap:6px;border-top:1px solid var(--gc-divider);padding:6px 0 0}
@@ -516,6 +622,143 @@ window.__ModuleLoader__.load({
         .gc-footer{padding-bottom:6px}
         .gc-strip-list{max-height:24vh}
       }
+      :is(.gc-wrap,.gc-palette-swatch)[data-palette="sage"]{
+        --gc-accent:light-dark(#276954,#78c6a8);
+        --gc-accent-text:light-dark(#1b5d49,#a3dbcb);
+        --gc-solid:light-dark(#286c57,#2c715c);
+        --gc-surface:light-dark(#fdfcf8,#222825);
+        --gc-canvas:light-dark(#f7f6f0,#1b211e);
+        --gc-panel:light-dark(#edece4,#252c28);
+        --gc-rail:light-dark(#f1efe7,#1c231f);
+        --gc-tint:light-dark(#e1ede5,#2b4238);
+        --gc-user:var(--gc-surface);
+      }
+      :is(.gc-wrap,.gc-palette-swatch)[data-palette="graphite"]{
+        --gc-accent:light-dark(#4b5868,#b3c0cd);--gc-accent-text:light-dark(#364252,#d4dce6);--gc-solid:light-dark(#435267,#4a5b71);
+        --gc-surface:light-dark(#fcfcfd,#23262a);--gc-canvas:light-dark(#f2f3f5,#1b1e22);
+        --gc-panel:light-dark(#ebedf1,#262a30);--gc-rail:light-dark(#e7eaee,#20242a);
+        --gc-tint:light-dark(#e3e8ee,#303946);
+      }
+      :is(.gc-wrap,.gc-palette-swatch)[data-palette="amber"]{
+        --gc-accent:light-dark(#975420,#eba86f);--gc-accent-text:light-dark(#783b13,#ffc997);--gc-solid:light-dark(#995425,#854b29);
+        --gc-surface:light-dark(#fffaf3,#2b241e);--gc-canvas:light-dark(#f8efe2,#221c17);
+        --gc-panel:light-dark(#f3e6d3,#30271f);--gc-rail:light-dark(#efe2ce,#29211a);
+        --gc-tint:light-dark(#f6e2c9,#463122);
+      }
+      :is(.gc-wrap,.gc-palette-swatch)[data-palette="violet"]{
+        --gc-accent:light-dark(#694ba9,#bda4f4);--gc-accent-text:light-dark(#53358d,#d8c8ff);--gc-solid:light-dark(#6946a5,#62468f);
+        --gc-surface:light-dark(#fcfaff,#282330);--gc-canvas:light-dark(#f3eff8,#201c27);
+        --gc-panel:light-dark(#ede6f5,#2d2638);--gc-rail:light-dark(#eae3f2,#262130);
+        --gc-tint:light-dark(#eee4fa,#3b2e50);
+      }
+      .gc-workspace>[hidden]{display:none}
+      .gc-channel-background{
+        position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+        pointer-events:none;user-select:none;
+      }
+      .gc-message-area[data-background] .gc-messages{
+        position:relative;background:color-mix(in srgb,var(--gc-canvas) 80%,transparent);
+      }
+      .gc-wrap:is([data-task-position="top"],[data-task-position="left"],[data-task-position="right"],[data-task-position="full"],[data-appearance="focus"]) .gc-task-area{
+        width:100%;min-height:0;margin:0;padding:9px 12px;overflow:auto;
+        overscroll-behavior:contain;max-height:min(29dvh,240px);
+        border-bottom:1px solid var(--gc-divider);background:var(--gc-panel);
+      }
+      .gc-wrap[data-appearance="conversation"][data-task-position="composer"] .gc-task-area{
+        overflow:auto;overscroll-behavior:contain;
+      }
+      .gc-wrap[data-appearance="focus"][data-task-position="composer"] .gc-task-area{
+        width:var(--gc-track-width);margin-inline:auto;border:1px solid var(--gc-divider);border-radius:8px 8px 0 0;
+      }
+      .gc-wrap:is([data-task-position="top"],[data-task-position="left"],[data-task-position="right"],[data-task-position="full"],[data-appearance="focus"]) .gc-strip{
+        padding:0;margin:0;background:transparent;border:0;
+      }
+      .gc-wrap:is([data-task-position="top"],[data-task-position="left"],[data-task-position="right"],[data-task-position="full"],[data-appearance="focus"]) .gc-strip-head{
+        position:sticky;top:-9px;z-index:1;background:var(--gc-panel);
+        padding:5px 0 7px;border-bottom:1px solid var(--gc-divider);
+      }
+      .gc-wrap:is([data-task-position="top"],[data-task-position="left"],[data-task-position="right"],[data-task-position="full"],[data-appearance="focus"]) .gc-strip-list{
+        max-height:none;overflow:visible;margin-top:8px;
+      }
+      .gc-wrap[data-appearance="focus"] .gc-messages{padding-top:8px}
+      .gc-wrap[data-appearance="focus"] .gc-message{
+        width:auto;max-width:none;min-width:0;margin:0;border:0;border-radius:0;
+        padding:10px 11px 10px 43px;box-shadow:none;background:transparent;
+        border-block-end:1px solid var(--gc-divider);
+      }
+      .gc-wrap[data-appearance="focus"] .gc-message-meta:has(>.gc-message-avatar){margin-inline-start:-35px}
+      .gc-wrap[data-appearance="focus"] .gc-message-avatar{position:relative;inset:auto;flex:none;border-radius:6px}
+      .gc-wrap[data-appearance="focus"] .gc-message[data-kind="assignment"]{background:var(--gc-tint);border-inline-start:2px solid var(--gc-accent)}
+      .gc-wrap[data-appearance="focus"] .gc-message[data-kind="result"]{border-inline-start:2px solid var(--gc-ok)}
+      .gc-wrap[data-appearance="focus"] .gc-message[data-kind="question"]:not([data-question-closed]){
+        background:var(--gc-warn-fill);border-inline-start:2px solid var(--gc-warn)
+      }
+      .gc-wrap[data-appearance="focus"] .gc-composer{border-radius:8px;box-shadow:none}
+      .gc-wrap[data-task-position="top"] .gc-task-area{max-height:min(32dvh,285px)}
+      .gc-wrap[data-task-position="full"] .gc-task-area{
+        width:calc(100% - 24px);max-width:880px;max-height:none;margin-inline:auto;
+        background:transparent;border:0;
+      }
+      .gc-wrap[data-task-position="full"] .gc-strip-head{background:var(--gc-canvas)}
+      .gc-focus-tabs{
+        flex:none;display:flex;align-items:center;gap:4px;padding:5px 12px;
+        background:var(--gc-surface);border-bottom:1px solid var(--gc-divider);
+      }
+      .gc-focus-tabs .gc-button{border-color:transparent;background:transparent}
+      .gc-focus-tabs .gc-button[aria-pressed="true"]{background:var(--gc-tint);color:var(--gc-accent-text);border-color:var(--gc-user-border)}
+      @container gc-reading (min-width:780px){
+        .gc-wrap[data-task-position="top"] .gc-strip-list{
+          display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px;
+        }
+      }
+      @container gc-reading (min-width:880px){
+        .gc-wrap:is([data-task-position="left"],[data-task-position="right"]) .gc-workspace{
+          --gc-task-side-width:clamp(245px,26cqi,340px);
+          --gc-reading-span:calc(100cqi - var(--gc-task-side-width));
+        }
+        .gc-wrap[data-task-position="left"] .gc-workspace{
+          grid-template:"tasks messages" minmax(48px,1fr) "tasks composer" auto / var(--gc-task-side-width) minmax(0,1fr);
+        }
+        .gc-wrap[data-task-position="right"] .gc-workspace{
+          grid-template:"messages tasks" minmax(48px,1fr) "composer tasks" auto / minmax(0,1fr) var(--gc-task-side-width);
+        }
+        .gc-wrap:is([data-task-position="left"],[data-task-position="right"]) .gc-task-area{
+          max-height:none;border-bottom:0;padding:13px 12px;
+        }
+        .gc-wrap[data-task-position="left"] .gc-task-area{border-right:1px solid var(--gc-divider)}
+        .gc-wrap[data-task-position="right"] .gc-task-area{border-left:1px solid var(--gc-divider)}
+        .gc-wrap:is([data-task-position="left"],[data-task-position="right"]) .gc-strip-head{top:-13px}
+      }
+      @container gc-reading (880px <= width <= 1100px){
+        .gc-wrap:is([data-task-position="left"],[data-task-position="right"]) .gc-workspace{
+          --gc-reading-edge:12px;--gc-track-width:calc(var(--gc-reading-span) - 24px);
+        }
+        .gc-wrap:is([data-task-position="left"],[data-task-position="right"]) .gc-width-handle{display:none}
+      }
+      .gc-appearance{
+        min-width:0;margin:14px 0 0;padding:9px 12px 11px;
+        border:1px solid var(--gc-divider);border-radius:10px;background:var(--gc-canvas);
+      }
+      .gc-appearance legend{color:var(--gc-ink);font-weight:700;padding-inline:4px}
+      .gc-appearance-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px}
+      .gc-appearance-choice{
+        display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:8px;
+        padding:9px;border:1px solid var(--gc-divider);border-radius:8px;background:var(--gc-surface);cursor:pointer;
+      }
+      .gc-appearance-choice:has(:checked){border-color:var(--gc-accent);background:var(--gc-tint)}
+      .gc-appearance-choice:focus-within{outline:2px solid var(--gc-accent);outline-offset:1px}
+      .gc-appearance-choice input{margin:3px 0 0;accent-color:var(--gc-accent)}
+      .gc-appearance-choice strong,.gc-appearance-choice .gc-small{display:block}
+      .gc-palette-options{display:flex;flex-wrap:wrap;gap:6px}
+      .gc-palette-options .gc-appearance-choice{display:flex;align-items:center;gap:6px}
+      .gc-palette-options input{margin:0}
+      .gc-palette-swatch{
+        box-sizing:border-box;width:15px;height:15px;flex:none;border:1px solid var(--gc-border);border-radius:50%;
+        background:linear-gradient(135deg,var(--gc-accent) 50%,var(--gc-canvas) 50%);
+      }
+      .gc-background-choices{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+      .gc-background-preview{width:66px;height:40px;object-fit:cover;border:1px solid var(--gc-border);border-radius:5px}
+      .gc-appearance-note{margin:7px 0 0}
       @media(max-width:650px){
         .gc-modal-backdrop{padding:8px}
         .gc-modal{max-height:calc(100dvh - 16px);padding:12px}
@@ -526,8 +769,50 @@ window.__ModuleLoader__.load({
       @media(prefers-reduced-motion:reduce){.gc-button,.gc-link{transition:none}}
     `
 
+    const CHANNEL_APPEARANCES_STORAGE = 'dsh.group-channel.appearancePreferences'
+    const LEGACY_CHANNEL_APPEARANCES_STORAGE = 'dsh.group-channel.appearances'
+    const CHANNEL_LAYOUTS = ['conversation', 'focus']
+    const CHANNEL_TASK_POSITIONS = ['auto', 'left', 'right', 'top', 'composer']
+    const CHANNEL_PALETTES = ['blue', 'sage', 'graphite', 'amber', 'violet']
+    const DEFAULT_APPEARANCE = { layout: 'conversation', palette: 'blue', taskPosition: 'auto', composerLocked: false, activityCollapsed: false }
+
+    function readChannelAppearances() {
+      try {
+        const saved = window.localStorage.getItem(CHANNEL_APPEARANCES_STORAGE)
+        if (saved === null) {
+          const legacy = JSON.parse(window.localStorage.getItem(LEGACY_CHANNEL_APPEARANCES_STORAGE) ?? '{}')
+          return Object.fromEntries(Object.entries(legacy)
+            .filter(([id, layout]) => CHANNEL_ID.test(id) && layout === 'workbench')
+            .map(([id]) => [id, { ...DEFAULT_APPEARANCE, palette: 'sage', taskPosition: 'left' }]))
+        }
+        return Object.fromEntries(Object.entries(JSON.parse(saved))
+          .filter(([id, preference]) => CHANNEL_ID.test(id) && preference && typeof preference === 'object')
+          .map(([id, { layout, palette, taskPosition, composerLocked, activityCollapsed }]) => [id, {
+            layout: CHANNEL_LAYOUTS.includes(layout) ? layout : DEFAULT_APPEARANCE.layout,
+            palette: CHANNEL_PALETTES.includes(palette) ? palette : DEFAULT_APPEARANCE.palette,
+            taskPosition: CHANNEL_TASK_POSITIONS.includes(taskPosition) ? taskPosition
+              : layout === 'workbench' ? 'left' : layout === 'overview' ? 'top' : DEFAULT_APPEARANCE.taskPosition,
+            composerLocked: composerLocked === true,
+            activityCollapsed: activityCollapsed === true,
+          }]))
+      } catch {
+        return {}
+      }
+    }
+
+    const NAVIGATION_COLLAPSED_STORAGE = 'dsh.group-channel.navigationCollapsed'
+    let navigationInitiallyCollapsed = false
+    try {
+      navigationInitiallyCollapsed = window.localStorage.getItem(NAVIGATION_COLLAPSED_STORAGE) === 'true'
+    } catch {
+      // The channel list starts open when local storage is unavailable.
+    }
+
     const appStore = {
-      snapshot: { selectedChannelId: '', jumpMessageId: '', refreshToken: 0, openSequence: 0 },
+      snapshot: {
+        navigationCollapsed: navigationInitiallyCollapsed, channelAppearances: readChannelAppearances(),
+        selectedChannelId: '', jumpMessageId: '', refreshToken: 0, openSequence: 0,
+      },
       listeners: new Set(),
       getSnapshot() { return this.snapshot },
       subscribe(listener) {
@@ -538,6 +823,30 @@ window.__ModuleLoader__.load({
         this.snapshot = { ...this.snapshot, ...change }
         for (const listener of this.listeners) listener()
       },
+    }
+
+    function toggleChannelNavigation() {
+      const navigationCollapsed = !appStore.snapshot.navigationCollapsed
+      appStore.update({ navigationCollapsed })
+      try {
+        window.localStorage.setItem(NAVIGATION_COLLAPSED_STORAGE, String(navigationCollapsed))
+      } catch {
+        // The current view still responds when local storage is unavailable.
+      }
+    }
+
+    function setChannelAppearance(channelId, change) {
+      const channelAppearances = { ...appStore.snapshot.channelAppearances }
+      const current = channelAppearances[channelId] ?? DEFAULT_APPEARANCE
+      const next = { ...current, ...change }
+      if (Object.keys(DEFAULT_APPEARANCE).every(key => next[key] === DEFAULT_APPEARANCE[key])) delete channelAppearances[channelId]
+      else channelAppearances[channelId] = next
+      appStore.update({ channelAppearances })
+      try {
+        window.localStorage.setItem(CHANNEL_APPEARANCES_STORAGE, JSON.stringify(channelAppearances))
+      } catch {
+        // A browser without local storage can still switch the current view.
+      }
     }
 
     function openChannel(channelId = appStore.snapshot.selectedChannelId) {
@@ -623,6 +932,8 @@ window.__ModuleLoader__.load({
         'permission.auto': '自动审查',
         'sidebar.toggle': '展开或收起右侧栏',
         'sidebar.label': '侧边栏',
+        'navigation.collapse': '收起频道与成员',
+        'navigation.expand': '展开频道与成员',
         'file.reference': '引用文件',
         'file.pickerTitle': '选择工作区文件',
         'file.pickerHint': '搜索文件名或路径；点击文件夹继续进入。',
@@ -654,6 +965,21 @@ window.__ModuleLoader__.load({
         'file.validating': '正在校验引用文件…',
         'file.noSession': '当前频道没有可用于预览的会话',
         'member.roleModel': '跟随角色',
+        'activity.name': '成员动态',
+        'activity.count': '{count} 位成员有动态',
+        'activity.empty': '暂无执行中的任务',
+        'activity.claiming': '正在领取任务',
+        'activity.thinking': '正在思考',
+        'activity.writing': '正在写入文件',
+        'activity.writingFile': '正在写入 {file}',
+        'activity.discussing': '正在与 {members} 讨论',
+        'activity.discussion': '正在讨论',
+        'activity.planning': '正在讨论分工',
+        'activity.close': '关闭成员动态',
+        'activity.live': '实时成员动态',
+        'activity.idleShort': '暂无动态',
+        'activity.collapse': '收起成员动态',
+        'activity.expand': '展开成员动态',
         'member.roleEffort': '由角色决定',
         'member.effortDefault': '跟随模型默认',
         'member.permissionDefault': '跟随默认权限',
@@ -702,6 +1028,43 @@ window.__ModuleLoader__.load({
         'task.cancelled': '取消',
         'task.retry': '重试',
         'settings.title': '频道「{channel}」设置与成员',
+        'appearance.label': '频道外观',
+        'appearance.conversation': '对话',
+        'appearance.conversationDescription': '用聊天气泡显示消息。',
+        'appearance.layout': '消息布局',
+        'appearance.palette': '配色',
+        'appearance.focus': '专注',
+        'appearance.focusDescription': '用记录流显示消息，可切到独立的任务页。',
+        'taskPosition.label': '任务栏位置',
+        'taskPosition.auto': '跟随布局',
+        'taskPosition.left': '左侧',
+        'taskPosition.right': '右侧',
+        'taskPosition.top': '消息上方',
+        'taskPosition.composer': '紧贴输入框上方',
+        'taskPosition.hint': '窄窗时，左右任务栏自动移到消息上方。专注布局选「跟随布局」时，任务只在任务页显示。',
+        'appearance.blue': '经典蓝',
+        'appearance.sage': '松绿',
+        'appearance.graphite': '石墨灰',
+        'appearance.amber': '暖琥珀',
+        'appearance.violet': '暮紫',
+        'focus.label': '专注视图',
+        'focus.messages': '消息',
+        'focus.tasks': '任务',
+        'background.label': '底图',
+        'background.default': '跟随布局和配色',
+        'background.custom': '使用自选静态图片',
+        'background.choose': '选择图片',
+        'background.reset': '恢复默认底图',
+        'background.hint': 'JPG、PNG、WebP，原图不超过 10 MB。仅保存在此浏览器。',
+        'background.saving': '正在处理底图…',
+        'background.type': '请选择 JPG、PNG 或 WebP 图片。',
+        'background.size': '图片超过 10 MB。',
+        'background.decode': '无法读取这张图片，请换一张。',
+        'background.storage': '底图未保存，请检查浏览器的存储权限或剩余空间。',
+        'composer.settings': '输入框',
+        'composer.lockHeight': '锁定输入框高度',
+        'composer.lockHint': '锁定后固定显示两行，长文本可在框内滚动。',
+        'appearance.local': '选择后立即生效，仅影响此浏览器中的当前频道。',
         'history.title': '频道「{channel}」的任务历史',
       },
       en: {
@@ -745,6 +1108,8 @@ window.__ModuleLoader__.load({
         'permission.auto': 'Auto review',
         'sidebar.toggle': 'Open or close the right sidebar',
         'sidebar.label': 'Sidebar',
+        'navigation.collapse': 'Hide channels and members',
+        'navigation.expand': 'Show channels and members',
         'file.reference': 'Reference file',
         'file.pickerTitle': 'Choose workspace files',
         'file.pickerHint': 'Search by name or path; open a folder to continue.',
@@ -776,6 +1141,21 @@ window.__ModuleLoader__.load({
         'file.validating': 'Checking file references…',
         'file.noSession': 'This channel has no session available for preview',
         'member.roleModel': 'Follow role',
+        'activity.name': 'Member activity',
+        'activity.count': '{count} active members',
+        'activity.empty': 'No tasks running',
+        'activity.claiming': 'Picking up a task',
+        'activity.thinking': 'Thinking',
+        'activity.writing': 'Writing a file',
+        'activity.writingFile': 'Writing {file}',
+        'activity.discussing': 'Discussing with {members}',
+        'activity.discussion': 'In discussion',
+        'activity.planning': 'Planning assignments',
+        'activity.close': 'Close member activity',
+        'activity.live': 'Live member activity',
+        'activity.idleShort': 'No activity',
+        'activity.collapse': 'Collapse member activity',
+        'activity.expand': 'Expand member activity',
         'member.roleEffort': 'Set by role',
         'member.effortDefault': 'Follow model default',
         'member.permissionDefault': 'Follow default permission',
@@ -824,6 +1204,43 @@ window.__ModuleLoader__.load({
         'task.cancelled': 'Cancelled',
         'task.retry': 'Retried',
         'settings.title': 'Channel “{channel}” settings and members',
+        'appearance.label': 'Channel appearance',
+        'appearance.conversation': 'Conversation',
+        'appearance.conversationDescription': 'Show messages as chat bubbles.',
+        'appearance.layout': 'Message layout',
+        'appearance.palette': 'Colors',
+        'appearance.focus': 'Focus',
+        'appearance.focusDescription': 'Read a chronological log and switch to a dedicated task page.',
+        'taskPosition.label': 'Task pane position',
+        'taskPosition.auto': 'Follow layout',
+        'taskPosition.left': 'Left',
+        'taskPosition.right': 'Right',
+        'taskPosition.top': 'Above messages',
+        'taskPosition.composer': 'Directly above the composer',
+        'taskPosition.hint': 'On narrow windows, side panes move above the messages. In Focus with Follow layout selected, tasks only appear on the Tasks page.',
+        'appearance.blue': 'Classic blue',
+        'appearance.sage': 'Pine green',
+        'appearance.graphite': 'Graphite',
+        'appearance.amber': 'Warm amber',
+        'appearance.violet': 'Dusk violet',
+        'focus.label': 'Focus view',
+        'focus.messages': 'Messages',
+        'focus.tasks': 'Tasks',
+        'background.label': 'Background',
+        'background.default': 'Follow layout and colors',
+        'background.custom': 'Using a custom still image',
+        'background.choose': 'Choose image',
+        'background.reset': 'Restore default background',
+        'background.hint': 'JPG, PNG or WebP up to 10 MB. Stored in this browser only.',
+        'background.saving': 'Preparing background…',
+        'background.type': 'Choose a JPG, PNG or WebP image.',
+        'background.size': 'The image exceeds 10 MB.',
+        'background.decode': 'The image could not be read. Try another file.',
+        'background.storage': 'Background could not be saved. Check browser storage permissions or space.',
+        'composer.settings': 'Composer',
+        'composer.lockHeight': 'Lock composer height',
+        'composer.lockHint': 'Keeps the composer at two lines. Scroll inside it to read longer drafts.',
+        'appearance.local': 'Applies immediately to this channel in this browser.',
         'history.title': 'Task history of channel “{channel}”',
       },
     }
@@ -2920,6 +3337,208 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const CHANNEL_BACKGROUND_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+
+    async function prepareChannelBackground(file) {
+      if (!CHANNEL_BACKGROUND_TYPES.includes(file.type)) throw new Error('background.type')
+      if (file.size > 10 * 1024 * 1024) throw new Error('background.size')
+      try {
+        const bitmap = await createImageBitmap(file)
+        try {
+          const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height))
+          const canvas = document.createElement('canvas')
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+          canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+          const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', .82))
+          if (!image) throw new Error('Encoding failed')
+          return image
+        } finally {
+          bitmap.close()
+        }
+      } catch {
+        throw new Error('background.decode')
+      }
+    }
+
+    async function accessChannelBackground(id, image) {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('dsh-group-channel-backgrounds', 1)
+        request.onupgradeneeded = () => request.result.createObjectStore('images')
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction('images', image === undefined ? 'readonly' : 'readwrite')
+          const store = tx.objectStore('images')
+          const request = image === undefined ? store.get(id) : image ? store.put(image, id) : store.delete(id)
+          tx.oncomplete = () => resolve(request.result)
+          tx.onabort = () => reject(tx.error)
+        })
+      } finally {
+        db.close()
+      }
+    }
+
+    function useChannelBackground(channelId) {
+      const [saved, setSaved] = React.useState(null)
+      const [preview, setPreview] = React.useState(null)
+      const scope = React.useRef(null)
+      React.useEffect(() => {
+        setSaved(null)
+        if (!channelId) return
+        const current = { id: channelId, updated: false }
+        scope.current = current
+        void accessChannelBackground(channelId).then(image => {
+          if (scope.current === current && !current.updated && image instanceof Blob) {
+            setSaved({ id: channelId, image })
+          }
+        }).catch(() => {})
+        return () => { scope.current = null }
+      }, [channelId])
+      const image = saved?.id === channelId ? saved?.image : null
+      React.useEffect(() => {
+        if (!image) { setPreview(null); return }
+        const url = URL.createObjectURL(image)
+        setPreview({ image, url })
+        return () => URL.revokeObjectURL(url)
+      }, [image])
+      return {
+        url: image && preview?.image === image ? preview.url : null,
+        async save(file) {
+          const current = scope.current
+          if (current?.id !== channelId) return
+          const image = file ? await prepareChannelBackground(file) : null
+          try {
+            await accessChannelBackground(channelId, image)
+          } catch {
+            throw new Error('background.storage')
+          }
+          if (scope.current === current) {
+            current.updated = true
+            setSaved(image ? { id: channelId, image } : null)
+          }
+        },
+      }
+    }
+
+    function ChannelBackgroundPicker({ ctx, background }) {
+      const input = React.useRef(null)
+      const [saving, setSaving] = React.useState(false)
+      const [error, setError] = React.useState('')
+      const select = async file => {
+        setSaving(true)
+        setError('')
+        try {
+          await background.save(file)
+        } catch (reason) {
+          setError(textFor(ctx, reason.message))
+        } finally {
+          setSaving(false)
+        }
+      }
+      return h('fieldset', { className: 'gc-appearance', disabled: saving },
+        h('legend', null, textFor(ctx, 'background.label')),
+        h('div', { className: 'gc-background-choices' },
+          background.url ? h('img', { className: 'gc-background-preview', src: background.url, alt: '' }) : null,
+          h('span', { className: 'gc-small' }, textFor(ctx, background.url ? 'background.custom' : 'background.default')),
+          h('input', {
+            type: 'file', ref: input, hidden: true, accept: CHANNEL_BACKGROUND_TYPES.join(','),
+            'aria-label': textFor(ctx, 'background.choose'),
+            onChange: event => {
+              const file = event.currentTarget.files?.[0]
+              event.currentTarget.value = ''
+              if (file) void select(file)
+            },
+          }),
+          h('button', { type: 'button', className: 'gc-button', onClick: () => input.current?.click() },
+            textFor(ctx, 'background.choose')),
+          background.url ? h('button', { type: 'button', className: 'gc-button', onClick: () => { void select(null) } },
+            textFor(ctx, 'background.reset')) : null,
+        ),
+        h('p', { className: 'gc-small gc-appearance-note' }, textFor(ctx, 'background.hint')),
+        saving ? h('p', { role: 'status', className: 'gc-small' }, textFor(ctx, 'background.saving')) : null,
+        error ? h('p', { role: 'alert', className: 'gc-error' }, error) : null,
+      )
+    }
+
+    function ChannelAppearancePicker({ ctx, appearance, onChange }) {
+      const group = React.useId()
+      const layouts = [
+        { value: 'conversation', title: textFor(ctx, 'appearance.conversation'), description: textFor(ctx, 'appearance.conversationDescription') },
+        { value: 'focus', title: textFor(ctx, 'appearance.focus'), description: textFor(ctx, 'appearance.focusDescription') },
+      ]
+      const palettes = [
+        { value: 'blue', title: textFor(ctx, 'appearance.blue') },
+        { value: 'sage', title: textFor(ctx, 'appearance.sage') },
+        { value: 'graphite', title: textFor(ctx, 'appearance.graphite') },
+        { value: 'amber', title: textFor(ctx, 'appearance.amber') },
+        { value: 'violet', title: textFor(ctx, 'appearance.violet') },
+      ]
+      return h('div', { role: 'group', 'aria-label': textFor(ctx, 'appearance.label') },
+        h('fieldset', { className: 'gc-appearance', 'aria-describedby': group + '-note' },
+          h('legend', null, textFor(ctx, 'appearance.layout')),
+          h('div', { className: 'gc-appearance-options' }, layouts.map(({ value, title, description }) =>
+            h('label', { key: value, className: 'gc-appearance-choice' },
+              h('input', {
+                type: 'radio', name: group + '-layout', value, checked: appearance.layout === value,
+                'aria-labelledby': group + '-' + value,
+                'aria-describedby': group + '-' + value + '-description',
+                onChange: () => onChange({ layout: value }),
+              }),
+              h('span', null,
+                h('strong', { id: group + '-' + value }, title),
+                h('span', { className: 'gc-small', id: group + '-' + value + '-description' }, description),
+              ),
+            ),
+          )),
+        ),
+        h('fieldset', { className: 'gc-appearance' },
+          h('legend', { id: group + '-task-position' }, textFor(ctx, 'taskPosition.label')),
+          h('select', {
+            className: 'gc-select', value: appearance.taskPosition, 'aria-labelledby': group + '-task-position',
+            'aria-describedby': group + '-task-position-hint',
+            onChange: event => onChange({ taskPosition: event.target.value }),
+          },
+          h('option', { value: 'auto' }, textFor(ctx, 'taskPosition.auto')),
+          h('option', { value: 'left' }, textFor(ctx, 'taskPosition.left')),
+          h('option', { value: 'right' }, textFor(ctx, 'taskPosition.right')),
+          h('option', { value: 'top' }, textFor(ctx, 'taskPosition.top')),
+          h('option', { value: 'composer' }, textFor(ctx, 'taskPosition.composer'))),
+          h('p', { id: group + '-task-position-hint', className: 'gc-small gc-appearance-note' }, textFor(ctx, 'taskPosition.hint')),
+        ),
+        h('fieldset', { className: 'gc-appearance', 'aria-describedby': group + '-note' },
+          h('legend', null, textFor(ctx, 'appearance.palette')),
+          h('div', { className: 'gc-palette-options' }, palettes.map(({ value, title }) =>
+            h('label', { key: value, className: 'gc-appearance-choice' },
+              h('input', {
+                type: 'radio', name: group + '-palette', value, checked: appearance.palette === value,
+                onChange: () => onChange({ palette: value }),
+              }),
+              h('span', { className: 'gc-palette-swatch', 'data-palette': value, 'aria-hidden': true }),
+              h('span', null, title),
+            ),
+          )),
+        ),
+        h('fieldset', { className: 'gc-appearance' },
+          h('legend', null, textFor(ctx, 'composer.settings')),
+          h('label', { className: 'gc-appearance-choice' },
+            h('input', {
+              type: 'checkbox', checked: appearance.composerLocked,
+              'aria-labelledby': group + '-composer-lock', 'aria-describedby': group + '-composer-hint',
+              onChange: event => onChange({ composerLocked: event.target.checked }),
+            }),
+            h('span', null,
+              h('strong', { id: group + '-composer-lock' }, textFor(ctx, 'composer.lockHeight')),
+              h('span', { className: 'gc-small', id: group + '-composer-hint' }, textFor(ctx, 'composer.lockHint')),
+            ),
+          ),
+        ),
+        h('p', { className: 'gc-small gc-appearance-note', id: group + '-note' }, textFor(ctx, 'appearance.local')),
+      )
+    }
+
     function ChannelSettingsDialog(props) {
       const { ctx, channel, sessions, workspaces, channels, avatarIndexes, busy, error, run, onClose, addOnly } = props
       const roster = usePresetRoster(ctx)
@@ -3045,6 +3664,8 @@ window.__ModuleLoader__.load({
           h('button', { className: 'gc-button', type: 'button', onClick: onClose }, '关闭'),
         ),
         error ? h('p', { className: 'gc-error' }, error) : null,
+        !addOnly && h(ChannelAppearancePicker, { ctx, appearance: props.appearance, onChange: props.onChangeAppearance }),
+        !addOnly && h(ChannelBackgroundPicker, { ctx, channelId: channel.id, background: props.background, key: channel.id }),
         !addOnly && h('section', { className: 'gc-modal-section', 'aria-label': '频道配置' },
           h(ChoiceRow, {
             label: '需求处理（点选）',
@@ -3252,7 +3873,7 @@ window.__ModuleLoader__.load({
       return { id: call.callId, file: name?.replace(/[\u0000-\u001f\u007f]/gu, '') }
     }
 
-    function MemberActivity({ ctx, member, task, running }) {
+    function MemberActivityStatus({ ctx, member, task, running }) {
       const [writing, setWriting] = React.useState(null)
       React.useEffect(() => {
         if (!task.noticeId || typeof ctx.remote.session?.follow !== 'function') return
@@ -3296,44 +3917,92 @@ window.__ModuleLoader__.load({
         void watch()
         return () => controller.abort()
       }, [ctx, member.sessionId, task.noticeId])
-      const label = writing ? (writing.file ? '正在写入 ' + writing.file : '正在写入文件')
-        : running ? '正在思考' : '正在领取任务'
-      return h('span', { className: 'gc-activity-item', title: member.name + ' · ' + label },
-        h('span', { className: 'gc-activity-dot', 'aria-hidden': true }),
-        h('strong', null, member.name), h('span', null, label),
-      )
+      return writing
+        ? (writing.file ? textFor(ctx, 'activity.writingFile', { file: writing.file }) : textFor(ctx, 'activity.writing'))
+        : (running ? textFor(ctx, 'activity.thinking') : textFor(ctx, 'activity.claiming'))
     }
 
-    function ChannelActivity({ ctx, channel, sessions }) {
-      const discussions = (channel.discussions ?? []).filter(row => row.status === 'running')
-      const planning = (channel.tasks ?? []).filter(row => row.kind === 'discussion' && !row.planningStage
-        && ACTIVE_STATUS.includes(row.status) && channel.tasks.some(task => task.parentId === row.id && task.status === 'delivering'))
-      const discussing = new Set([...discussions.flatMap(row => row.participants.map(person => person.id)),
-        ...planning.flatMap(row => row.participantIds ?? [])])
-      const active = new Map((channel.tasks ?? []).filter(task => task.status === 'delivering' && !task.discussionId)
-        .map(task => [task.memberId, task]))
-      const working = activeMembers(channel).filter(member => active.has(member.id) && !discussing.has(member.id))
-      return h('section', { className: 'gc-activity', 'aria-label': '成员动态' },
-        h('strong', { className: 'gc-activity-label' }, '成员动态'),
-        discussions.map(discussion => {
-          const [first, second] = discussion.participants
-          return h('span', { key: discussion.id, className: 'gc-activity-item', title: discussion.topic },
-            h('span', { className: 'gc-activity-dot', 'aria-hidden': true }),
-            first.name + ' 正在与 ' + second.name + ' 讨论',
-          )
-        }),
-        planning.map(row => {
-          const names = (row.participantIds ?? []).map(id => memberOf(channel, id)?.name).filter(Boolean)
-          return h('span', { key: row.id, className: 'gc-activity-item', title: row.goal },
-            h('span', { className: 'gc-activity-dot', 'aria-hidden': true }),
-            names.join('、') + ' 正在讨论分工',
-          )
-        }),
-        working.map(member => {
-          const task = active.get(member.id)
-          return h(MemberActivity, { key: task.noticeId ?? task.id, ctx, member, task, running: sessions.byId[member.sessionId]?.running })
-        }),
-        discussions.length === 0 && planning.length === 0 && working.length === 0 ? h('span', { className: 'gc-small' }, '暂无执行中的任务') : null,
+    function ChannelActivity({ ctx, channel, sessions, members, avatarIndexes, busy, error, run, collapsed, onToggle }) {
+      const { trigger, popover, id, open } = useAnchoredPopover('below')
+      const tasks = channel.tasks ?? []
+      const activity = new Map()
+      for (const discussion of channel.discussions ?? []) {
+        if (discussion.status !== 'running') continue
+        for (const person of discussion.participants) {
+          const partners = discussion.participants.filter(peer => peer.id !== person.id).map(peer => peer.name)
+          activity.set(person.id, {
+            label: partners.length ? textFor(ctx, 'activity.discussing', { members: partners.join(', ') })
+              : textFor(ctx, 'activity.discussion'),
+            title: discussion.topic,
+          })
+        }
+      }
+      for (const task of tasks) {
+        if (task.kind !== 'discussion' || task.planningStage || !ACTIVE_STATUS.includes(task.status)
+          || !tasks.some(child => child.parentId === task.id && child.status === 'delivering')) continue
+        for (const id of task.participantIds ?? []) {
+          if (!activity.has(id)) activity.set(id, { label: textFor(ctx, 'activity.planning'), title: task.goal })
+        }
+      }
+      for (const task of tasks) {
+        if (task.status === 'delivering' && !task.discussionId && !activity.get(task.memberId)?.label) {
+          activity.set(task.memberId, { task })
+        }
+      }
+      const count = members.filter(member => activity.has(member.id)).length
+      const label = textFor(ctx, 'activity.name')
+      const summary = count ? textFor(ctx, 'activity.count', { count }) : textFor(ctx, 'activity.empty')
+      const feedId = id + '-feed'
+      const toggleLabel = collapsed ? textFor(ctx, 'activity.expand') : textFor(ctx, 'activity.collapse')
+      const renderMember = (member, compact = false) => {
+        const detail = activity.get(member.id)
+        const task = detail?.task
+        const status = task ? h(MemberActivityStatus, {
+          key: task.noticeId ?? task.id, ctx, member, task, running: sessions.byId[member.sessionId]?.running,
+        }) : detail?.label
+        return h(MemberMenu, {
+          key: member.id, ctx, channel, member, avatarIndex: avatarIndexes.get(member.id), busy, error, run,
+          activity: { status, title: detail?.title, compact },
+          onOpenSession: compact ? undefined : () => popover.current.hidePopover(),
+        })
+      }
+      return h(React.Fragment, null,
+        h('div', { className: 'gc-activity-controls' },
+          h('button', {
+            ref: trigger, type: 'button', className: 'gc-button gc-activity-trigger', popoverTarget: id,
+            'aria-label': label, 'aria-description': summary, 'aria-controls': id, 'aria-expanded': open,
+            'data-active': count > 0, title: label + ' · ' + summary,
+          },
+            h('span', { className: 'gc-activity-icon', 'aria-hidden': true }),
+            h('span', { className: 'gc-activity-label' }, label),
+            count ? h('span', { className: 'gc-badge', 'aria-hidden': true }, count > 99 ? '99+' : count) : null,
+          ),
+          h('button', {
+            type: 'button', className: 'gc-button gc-activity-toggle',
+            title: toggleLabel, 'aria-label': toggleLabel, 'aria-controls': feedId, 'aria-expanded': !collapsed, onClick: onToggle,
+          }, h('span', { className: 'gc-roster-chevron', 'aria-hidden': true })),
+        ),
+        h('section', {
+          id: feedId, className: 'gc-activity-feed', hidden: collapsed, 'aria-label': textFor(ctx, 'activity.live'),
+        },
+          !collapsed && !count ? h('span', { className: 'gc-small' }, textFor(ctx, 'activity.idleShort')) : null,
+          !collapsed ? members.map(member => renderMember(member, true)) : null,
+        ),
+        h('section', { id, ref: popover, className: 'gc-activity-panel', role: 'region', popover: 'auto', 'aria-label': label },
+          open ? h(React.Fragment, null,
+            h('div', { className: 'gc-activity-heading' },
+              h('strong', null, label),
+              h('button', {
+                type: 'button', className: 'gc-button', 'aria-label': textFor(ctx, 'activity.close'),
+                title: textFor(ctx, 'activity.close'), onClick: () => popover.current.hidePopover(),
+              }, '×'),
+            ),
+            h('div', { className: 'gc-activity-list' },
+              !count ? h('p', { className: 'gc-small' }, summary) : null,
+              members.map(member => renderMember(member)),
+            ),
+          ) : null,
+        ),
       )
     }
 
@@ -3387,7 +4056,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function MemberMenuFields({ ctx, channel, member, avatarIndex, busy, error, run, close }) {
+    function MemberMenuFields({ ctx, channel, member, avatarIndex, busy, error, run, close, onOpenSession }) {
       const roster = usePresetRoster(ctx)
       const permissions = usePermissionPresets(ctx)
       const pending = member.executionOptions ?? {}
@@ -3461,7 +4130,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'gc-member-menu-actions' },
           h('button', {
             className: 'gc-button gc-member-open', type: 'button', disabled: member.ready === false,
-            onClick: () => { close(); ctx.uiWorkspace.openSession(member.sessionId) },
+            onClick: () => { close(); onOpenSession?.(); ctx.uiWorkspace.openSession(member.sessionId) },
           }, '打开成员会话'),
           h('button', {
             className: 'gc-button gc-member-remove', type: 'button', disabled: busy || member.id === channel.leaderId,
@@ -3472,7 +4141,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function MemberMenu({ ctx, channel, member, avatarIndex, labels, busy, error, run }) {
+    function useAnchoredPopover(placement) {
       const trigger = React.useRef(null)
       const popover = React.useRef(null)
       const [open, setOpen] = React.useState(false)
@@ -3482,35 +4151,55 @@ window.__ModuleLoader__.load({
         const place = () => {
           const { clientWidth, clientHeight } = document.documentElement
           const anchor = trigger.current.getBoundingClientRect()
-          const rail = trigger.current.closest('.gc-sidebar').getBoundingClientRect()
           const edge = 8
           const gap = 5
-          const preferredHeight = 380
           const width = Math.max(0, Math.min(328, clientWidth - 2 * edge))
           const maxLeft = clientWidth - width - edge
-          const side = [rail.right + gap, rail.left - gap - width].find(left => left >= edge && left <= maxLeft)
+          const preferredHeight = 380
+          const rail = placement === 'side' ? trigger.current.closest('.gc-sidebar,.gc-activity-panel')?.getBoundingClientRect() : null
+          const side = rail && [rail.right + gap, rail.left - gap - width].find(left => left >= edge && left <= maxLeft)
+          const below = clientHeight - anchor.bottom - gap - edge
+          const above = anchor.top - gap - edge
           menu.style.width = width + 'px'
-          if (side !== undefined) {
+          if (clientWidth <= 480 || (side == null && Math.max(above, below) < 200)) {
+            Object.assign(menu.style, {
+              left: Math.max(edge, (clientWidth - width) / 2) + 'px',
+              top: 'auto', bottom: edge + 'px', maxHeight: Math.max(0, clientHeight - 2 * edge) + 'px',
+            })
+            return
+          }
+          if (side != null) {
             const top = Math.max(edge, Math.min(anchor.top, clientHeight - edge - preferredHeight))
             Object.assign(menu.style, { left: side + 'px', top: top + 'px', bottom: 'auto', maxHeight: Math.max(0, clientHeight - top - edge) + 'px' })
             return
           }
-          const below = clientHeight - anchor.bottom - gap - edge
-          const above = anchor.top - gap - edge
           const showBelow = below >= preferredHeight || below >= above
+          const left = placement === 'below' ? anchor.right - width : anchor.left
           Object.assign(menu.style, {
-            left: Math.max(edge, Math.min(anchor.left, maxLeft)) + 'px',
+            left: Math.max(edge, Math.min(left, maxLeft)) + 'px',
             top: showBelow ? anchor.bottom + gap + 'px' : 'auto',
             bottom: showBelow ? 'auto' : clientHeight - anchor.top + gap + 'px',
             maxHeight: Math.max(0, showBelow ? below : above) + 'px',
           })
         }
+        const scroller = placement === 'message' ? trigger.current.closest('.gc-messages') : null
+        const closeOnScroll = () => { if (menu.matches(':popover-open')) menu.hidePopover() }
         const opening = event => { if (event.newState === 'open') place() }
         const update = () => {
           const shown = menu.matches(':popover-open')
           setOpen(shown)
-          if (shown) window.addEventListener('resize', place)
-          else window.removeEventListener('resize', place)
+          if (shown) {
+            window.addEventListener('resize', place)
+            scroller?.addEventListener('scroll', closeOnScroll)
+            return
+          }
+          window.removeEventListener('resize', place)
+          scroller?.removeEventListener('scroll', closeOnScroll)
+          // Saving can disable the focused control before the popover closes.
+          // Let native focus restoration win unless focus has been lost.
+          if (document.activeElement === document.body || menu.contains(document.activeElement)) {
+            trigger.current?.focus({ preventScroll: true })
+          }
         }
         menu.addEventListener('beforetoggle', opening)
         menu.addEventListener('toggle', update)
@@ -3518,23 +4207,38 @@ window.__ModuleLoader__.load({
           menu.removeEventListener('beforetoggle', opening)
           menu.removeEventListener('toggle', update)
           window.removeEventListener('resize', place)
+          scroller?.removeEventListener('scroll', closeOnScroll)
         }
-      }, [])
-      return h('div', { className: 'gc-roster-item' },
+      }, [placement])
+      return { trigger, popover, id, open }
+    }
+
+    function MemberMenu({ ctx, channel, member, avatarIndex, labels = [], busy, error, run, activity, onOpenSession, messageAuthor }) {
+      const { trigger, popover, id, open } = useAnchoredPopover(messageAuthor ? 'message' : 'side')
+      const triggerClass = messageAuthor ? 'gc-message-avatar-trigger'
+        : activity ? 'gc-button gc-activity-member' : 'gc-link gc-roster-entry'
+      const statusId = activity?.status ? id + '-status' : undefined
+      const hidden = activity?.compact && !activity.status && !open
+      return h('div', { className: messageAuthor ? 'gc-message-avatar' : 'gc-roster-item', hidden },
         h('button', {
-          ref: trigger, type: 'button', className: 'gc-link gc-roster-entry', popoverTarget: id,
-          title: '管理成员：' + member.name, 'aria-label': [member.name, ...labels, '成员菜单'].join('，'),
-          'aria-controls': id, 'aria-expanded': open,
+          ref: trigger, type: 'button', className: triggerClass,
+          popoverTarget: id, title: '管理成员：' + member.name, 'aria-controls': id, 'aria-expanded': open,
+          'aria-label': [member.name, ...labels, '成员菜单'].join('，'), 'aria-describedby': statusId,
         },
-        h(MemberAvatar, { name: member.name, index: avatarIndex }),
-        h('span', { className: 'gc-roster-name' }, member.name),
-        labels.length ? h('span', { className: 'gc-badge' }, labels[0]) : null,
-        h('span', { className: 'gc-roster-chevron', 'aria-hidden': true })),
+          h(MemberAvatar, { name: messageAuthor ?? member.name, index: avatarIndex }),
+          messageAuthor ? null : activity ? h('span', { className: 'gc-activity-person' },
+            h('strong', null, member.name),
+            activity.status ? h('span', { id: statusId, className: 'gc-small', title: activity.title }, activity.status) : null,
+          ) : h('span', { className: 'gc-roster-name' }, member.name),
+          activity?.status ? h('span', { className: 'gc-activity-dot', 'aria-hidden': true }) : null,
+          labels.length ? h('span', { className: 'gc-badge' }, labels[0]) : null,
+          h('span', { className: 'gc-roster-chevron', 'aria-hidden': true }),
+        ),
         h('div', {
           id, ref: popover, popover: 'auto', role: 'region', className: 'gc-member-menu',
           'aria-label': member.name + '的设置',
         }, open ? h(MemberMenuFields, {
-          ctx, channel, member, avatarIndex, busy, error, run, close: () => popover.current.hidePopover(),
+          ctx, channel, member, avatarIndex, busy, error, run, onOpenSession, close: () => popover.current.hidePopover(),
         }) : null),
       )
     }
@@ -3935,6 +4639,7 @@ window.__ModuleLoader__.load({
       const workspaces = props.useWorkspaces(value => value)
       const channels = useChannels(props.ctx, sessions, workspaces)
       const appState = useAppState()
+      const navigationId = React.useId()
       const [drafts, setDrafts] = React.useState({})
       const [busy, setBusy] = React.useState(false)
       const busyRef = React.useRef(false)
@@ -3946,6 +4651,7 @@ window.__ModuleLoader__.load({
       const [cancelReasons, setCancelReasons] = React.useState({})
       const [historyOpen, setHistoryOpen] = React.useState(false)
       const [taskJump, setTaskJump] = React.useState(null)
+      const [taskFocusChannelId, setTaskFocusChannelId] = React.useState(null)
       const [dialog, setDialog] = React.useState(false)
       const [settingsView, setSettingsView] = React.useState(null)
       const [allMembers, setAllMembers] = React.useState(false)
@@ -3979,10 +4685,17 @@ window.__ModuleLoader__.load({
         : channelId ? channels.rows.find(item => item.channel?.id === channelId)
           : channels.rows.find(item => item.channel)
       const channel = row?.channel
+      const appearance = appState.channelAppearances[channel?.id] ?? DEFAULT_APPEARANCE
+      const { layout, palette, taskPosition, composerLocked } = appearance
+      const focus = layout === 'focus'
+      const focusTasks = focus && taskFocusChannelId === channel?.id
+      const visibleTaskPosition = focusTasks ? 'full'
+        : taskPosition === 'auto' ? (focus ? 'hidden' : 'composer') : taskPosition
       const sidebar = useChannelSidebar(props.ctx, channel)
+      const background = useChannelBackground(channel?.id)
       const draft = channel ? drafts[channel.id] || '' : ''
-      // The composer shows as many lines as the draft holds, up to a cap.
-      const composerRows = Math.min(12, Math.max(1, draft.split('\n').length))
+      // Rows provide a baseline for engines without field-sizing. CSS counts soft wraps when supported.
+      const composerRows = composerLocked ? 2 : Math.min(12, Math.max(2, draft.split('\n').length))
       const cwd = channel ? sessions.byId[channel.sessionId]?.cwd : undefined
       const picks = channel ? filePicks[channel.id] ?? [] : []
       const uploads = channel ? uploadsByChannel[channel.id] ?? [] : []
@@ -4019,6 +4732,10 @@ window.__ModuleLoader__.load({
         const messageId = appState.jumpMessageId
         const container = messagesRef.current
         if (!channel || !messageId || !container) return
+        if (focusTasks) {
+          setTaskFocusChannelId(null)
+          return
+        }
         const target = document.getElementById(`gc-message-${messageId}`)
         if (target && container.contains(target)) {
           timelineAtEnd.current = false
@@ -4040,7 +4757,7 @@ window.__ModuleLoader__.load({
         clearTimeout(highlightTimer.current)
         highlightTimer.current = setTimeout(() => { setHighlighted(''); setJumpFeedback('') }, 2200)
         appStore.update({ jumpMessageId: '' })
-      }, [channel?.id, channel?.messages.length, appState.jumpMessageId])
+      }, [channel?.id, channel?.messages.length, appState.jumpMessageId, focusTasks])
 
       React.useEffect(() => () => clearTimeout(highlightTimer.current), [])
 
@@ -4301,6 +5018,7 @@ window.__ModuleLoader__.load({
         const [root] = taskTree.path(id)
         if (!root) return
         const archived = !taskTree.active.has(root)
+        if (focus && !archived) setTaskFocusChannelId(channel.id)
         setHistoryOpen(archived)
         setTaskJump({ id, archived })
       }
@@ -4338,7 +5056,10 @@ window.__ModuleLoader__.load({
       }
 
       const members = activeMembers(channel)
+      const membersById = new Map(members.map(member => [member.id, member]))
       const settingsLabel = '设置与成员'
+      const { navigationCollapsed } = appState
+      const navigationLabel = textFor(props.ctx, navigationCollapsed ? 'navigation.expand' : 'navigation.collapse')
       const openSidebar = (kind, url) => {
         try {
           if (!sidebar.open(kind, url)) setError('频道侧栏暂不可用')
@@ -4347,9 +5068,22 @@ window.__ModuleLoader__.load({
         }
       }
 
-      return h('div', { className: 'gc-wrap' },
+      const taskArea = h('div', { key: 'tasks', className: 'gc-task-area', hidden: visibleTaskPosition === 'hidden' },
+        h(TaskDock, {
+          ctx: props.ctx, channel, tree: taskTree, taskJump, cwd, onOpenFile: openFile, busy, run: command,
+          answers: questionAnswers, setDraftAnswer, cancelReasons, setCancelReason, answerIds, cancelIds,
+          onJump: messageId => returnToSource(channel.id, messageId), onOpenTask: openTreeTask,
+          onOpenHistory: () => { setTaskJump(null); setHistoryOpen(true) },
+        }),
+      )
+
+      return h('div', {
+        className: 'gc-wrap', 'data-appearance': layout, 'data-palette': palette,
+        'data-focus-view': focus ? focusTasks ? 'tasks' : 'messages' : undefined,
+        'data-task-position': visibleTaskPosition,
+      },
         h('div', { className: 'gc-shell-narrow' },
-          h('aside', { className: 'gc-sidebar', 'aria-label': '频道与成员' },
+          h('aside', { id: navigationId, className: 'gc-sidebar', hidden: navigationCollapsed, 'aria-label': '频道与成员' },
             h('div', { className: 'gc-sidebar-top' },
               h('h2', { className: 'gc-title' }, '频道'),
               h('button', {
@@ -4380,7 +5114,7 @@ window.__ModuleLoader__.load({
             ),
             h('h3', { className: 'gc-subtitle gc-sidebar-label' }, '本频道成员', h('span', { className: 'gc-small' }, members.length)),
             h('div', { className: 'gc-roster', 'aria-label': '本频道成员' },
-              members.map(member => {
+              !navigationCollapsed && members.map(member => {
                 const running = (channel.tasks ?? []).filter(task => task.status === 'delivering' && task.memberId === member.id).length
                 const labels = [member.id === channel.leaderId && '组长', member.ready === false && '准备中', running > 0 && `${running} 项任务`].filter(Boolean)
                 return h(MemberMenu, {
@@ -4396,12 +5130,23 @@ window.__ModuleLoader__.load({
           h('main', { className: 'gc-main', 'data-gc-reading': '' },
             h('header', { className: 'gc-header' },
               h('div', { className: 'gc-identity' },
+                h('button', {
+                  type: 'button', className: 'gc-button gc-navigation-toggle',
+                  title: navigationLabel, 'aria-label': navigationLabel,
+                  'aria-expanded': !navigationCollapsed, 'aria-controls': navigationId,
+                  onClick: toggleChannelNavigation,
+                }, h('span', { className: 'gc-navigation-icon', 'aria-hidden': true })),
                 h('span', { className: 'gc-channel-mark', 'aria-hidden': true }, '#'),
                 h('div', { className: 'gc-header-main' },
                   h('h2', { className: 'gc-title gc-channel-title', title: channel.name }, channel.name),
                   h('div', { className: 'gc-channel-description', title: channel.instructions || undefined },
                     channel.instructions || row.workspaceName),
                 ),
+                h(ChannelActivity, {
+                  key: channel.id, ctx: props.ctx, channel, sessions, members, avatarIndexes, busy, error, run: command,
+                  collapsed: appearance.activityCollapsed,
+                  onToggle: () => setChannelAppearance(channel.id, { activityCollapsed: !appearance.activityCollapsed }),
+                }),
               ),
               h('div', { className: 'gc-header-actions' },
                 h('div', { className: 'gc-channel-routing' },
@@ -4435,163 +5180,176 @@ window.__ModuleLoader__.load({
             ),
             channels.error ? h('p', { className: 'gc-error' }, channels.error) : null,
             row.error ? h('p', { className: 'gc-error' }, row.error) : null,
-            h(ChannelActivity, { ctx: props.ctx, channel, sessions }),
             jumpFeedback ? h('p', { className: 'gc-jump-feedback', role: 'status' }, jumpFeedback) : null,
-            h('div', { className: 'gc-message-area' },
-              h('section', {
-                id: 'gc-channel-messages', className: 'gc-messages', ref: messagesRef, 'aria-label': '频道消息',
-                onScroll: ({ currentTarget }) => {
-                  const { clientHeight, clientWidth, scrollHeight, scrollTop } = currentTarget
-                  if (!clientHeight || !clientWidth) {
-                    pinnedTimelineSize.current = null
-                    // A collapsed pane can expand again within one frame, so the
-                    // resize observer may never see its intermediate size.
-                    if (timelineAtEnd.current) requestAnimationFrame(() => {
-                      if (timelineAtEnd.current) scrollToLatest()
-                    })
-                    return
-                  }
-                  const pinned = pinnedTimelineSize.current
-                  // Layout can emit a scroll before the resize observer runs.
-                  if (timelineAtEnd.current && (pinned?.height !== clientHeight || pinned?.content !== scrollHeight)) {
-                    scrollToLatest()
-                    return
-                  }
-                  timelineAtEnd.current = scrollHeight - scrollTop - clientHeight < 70
-                },
-              },
-                h('div', { className: 'gc-reading-column', ref: readingColumnRef },
-                  timeline.rows.map(item => {
-                    const assignment = item.kind === 'assignment'
-                    const roots = timeline.rootsBySource.get(item.id)
-                    // Legacy assignment messages attribute the sender's receipt to taskId.
-                    const receiver = assignment && !item.planned ? timeline.childBySource.get(item.id) : null
-                    const linkedTask = receiver ?? taskTree.byId.get(item.taskId) ?? roots?.[0] ?? (channel.tasks ?? []).find(task =>
-                      task.resultId === item.id || task.questionId === item.id || task.sourceId === item.id || task.requestId === item.id)
-                    const routeLabel = dispatchLabel(channel, item, roots)
-                    const author = item.transferFromTaskId ? '任务移交' : item.author?.name || '成员'
-                    const mine = item.author?.kind === 'user'
-                    const when = timeLabel(item.at)
-                    const badge = item.kind === 'result' ? '公开结果'
-                      : assignment ? routeLabel
-                        : item.kind === 'question' ? item.closedByTransfer ? '提问已因移交关闭' : '向你提问'
-                          : item.kind === 'answer' ? '你的答复' : ''
-                    const body = item.text ? h('div', { className: 'gc-message-body' }, sidebar.available && sidebar.browser
-                      ? channelMessageBody(item.text, url => openSidebar('browser', url)) : item.text) : null
-                    const preview = assignment && item.text?.replace(/\s+/gu, ' ')
-                    return h('article', {
-                      className: 'gc-message' + (mine && !assignment ? ' gc-mine' : ''),
-                      'data-kind': item.kind,
-                      'data-question-closed': item.closedByTransfer || undefined,
-                      'data-highlighted': highlighted === item.id || undefined,
-                      id: `gc-message-${item.id}`, tabIndex: -1, key: item.id,
-                    },
-                      h('header', { className: 'gc-message-meta' },
-                        mine || item.transferFromTaskId ? null : h(MemberAvatar, { name: author, index: avatarIndexes.get(item.author?.id) }),
-                        h('span', { className: 'gc-author' }, author),
-                        badge ? h('span', { className: 'gc-badge' }, badge) : null,
-                        when ? h('span', { className: 'gc-message-time' }, when) : null,
-                      ),
-                      preview?.length > 90 ? h('details', { className: 'gc-dispatch-details' },
-                        h('summary', null, preview.slice(0, 90) + '…'), body) : body,
-                      !assignment && routeLabel ? h('span', { className: 'gc-badge gc-dispatch-target' }, routeLabel) : null,
-                      item.files?.length ? h(MessageFiles, {
-                        ctx: props.ctx, files: item.files, cwd, sessionId: channel.sessionId, channelId: channel.id, onOpen: openFile,
-                      }) : null,
-                      linkedTask || item.replyTo ? h('div', { className: 'gc-message-links' },
-                        linkedTask ? h('span', {
-                          className: 'gc-badge gc-task-status', 'data-status': linkedTask.status,
-                          title: `任务 ${linkedTask.id.slice(0, 8)} · 交办人 ${linkedTask.assignedBy?.name || '成员'}`,
-                        }, statusLabel(linkedTask.status)) : null,
-                        linkedTask ? h('button', {
-                          type: 'button', className: 'gc-link gc-small', onClick: () => openTreeTask(linkedTask.id),
-                        }, '查看任务') : null,
-                        linkedTask?.requestId && linkedTask.requestId !== item.id && (!assignment || linkedTask.requestId !== item.replyTo) ? h('button', {
-                          type: 'button', className: 'gc-link gc-small',
-                          onClick: () => returnToSource(channel.id, linkedTask.requestId),
-                        }, '查看原需求') : null,
-                        item.replyTo ? h('button', {
-                          type: 'button', className: 'gc-link gc-small',
-                          onClick: () => returnToSource(channel.id, item.replyTo),
-                        }, assignment ? (item.replyTo === linkedTask?.requestId ? '查看原需求' : '查看交办来源') : '↳ 查看回复来源') : null,
-                      ) : null,
-                    )
-                  }),
-                  timeline.rows.length === 0 ? h('div', { className: 'gc-empty' },
-                    h('span', { className: 'gc-channel-mark', 'aria-hidden': true }, '#'),
-                    h('h3', { className: 'gc-title' }, '还没有频道消息'),
-                    h('p', { className: 'gc-small' }, '发出第一条需求，或点名成员处理。'),
-                  ) : null,
-                ),
-              ),
-              h(ChannelWidthHandles, { messagesRef, readingColumnRef }),
-            ),
-            h('footer', { className: 'gc-footer' },
-              h(TaskDock, {
-                ctx: props.ctx, channel, tree: taskTree, taskJump, cwd, onOpenFile: openFile, busy, run: command,
-                answers: questionAnswers, setDraftAnswer, cancelReasons, setCancelReason, answerIds, cancelIds,
-                onJump: messageId => returnToSource(channel.id, messageId), onOpenTask: openTreeTask,
-                onOpenHistory: () => { setTaskJump(null); setHistoryOpen(true) },
-              }),
-              h('div', { className: 'gc-composer', onPaste: pasteFiles },
-                h(UploadChips, { ctx: props.ctx, uploads, onRemove: removeUpload, busy }),
-                h(SelectedFileChips, {
-                  ctx: props.ctx, cwd, files: picks,
-                  onRemove: removeFile, onOpen: openFile,
-                }),
-                h('textarea', {
-                  ref: composerRef, className: 'gc-input', rows: composerRows,
-                  value: draft, disabled: busy,
-                  'aria-label': '频道消息输入',
-                  placeholder: '发消息，或在开头 @成员。未点名交给组长',
-                  onChange: event => setDraft(event.target.value),
-                  onKeyDown: event => {
-                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-                    if (event.key !== 'Enter') return
-                    event.preventDefault()
-                    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) insertLineBreak()
-                    else void send()
+            focus ? h('div', { className: 'gc-focus-tabs', role: 'group', 'aria-label': textFor(props.ctx, 'focus.label') },
+              h('button', { type: 'button', className: 'gc-button', 'aria-pressed': !focusTasks,
+                onClick: () => setTaskFocusChannelId(null),
+              }, textFor(props.ctx, 'focus.messages')),
+              h('button', { type: 'button', className: 'gc-button', 'aria-pressed': focusTasks,
+                onClick: () => setTaskFocusChannelId(channel.id),
+              }, textFor(props.ctx, 'focus.tasks'), ' ', h('span', { className: 'gc-badge' }, taskTree.activeRoots.length)),
+            ) : null,
+            h('div', { className: 'gc-workspace' },
+              visibleTaskPosition !== 'composer' ? taskArea : null,
+              h('div', { className: 'gc-message-area', hidden: focusTasks, 'data-background': background.url ? '' : undefined },
+                background.url ? h('img', {
+                  className: 'gc-channel-background', src: background.url, alt: '', 'aria-hidden': true, draggable: false,
+                }) : null,
+                h('section', {
+                  id: 'gc-channel-messages', className: 'gc-messages', ref: messagesRef, 'aria-label': '频道消息',
+                  onScroll: ({ currentTarget }) => {
+                    const { clientHeight, clientWidth, scrollHeight, scrollTop } = currentTarget
+                    if (!clientHeight || !clientWidth) {
+                      pinnedTimelineSize.current = null
+                      // A collapsed pane can expand again within one frame, so the
+                      // resize observer may never see its intermediate size.
+                      if (timelineAtEnd.current) requestAnimationFrame(() => {
+                        if (timelineAtEnd.current) scrollToLatest()
+                      })
+                      return
+                    }
+                    const pinned = pinnedTimelineSize.current
+                    // Layout can emit a scroll before the resize observer runs.
+                    if (timelineAtEnd.current && (pinned?.height !== clientHeight || pinned?.content !== scrollHeight)) {
+                      scrollToLatest()
+                      return
+                    }
+                    timelineAtEnd.current = scrollHeight - scrollTop - clientHeight < 70
                   },
-                }),
-                h('div', { className: 'gc-footer-bar' },
-                  h('div', { className: 'gc-file-tools' },
-                    h('input', { ref: uploadInput, type: 'file', multiple: true, hidden: true,
-                      'aria-label': textFor(props.ctx, 'file.upload'), onChange: event => {
-                        addUploads(Array.from(event.target.files ?? []))
-                        event.target.value = ''
+                },
+                  h('div', { className: 'gc-reading-column', ref: readingColumnRef },
+                    timeline.rows.map(item => {
+                      const assignment = item.kind === 'assignment'
+                      const roots = timeline.rootsBySource.get(item.id)
+                      // Legacy assignment messages attribute the sender's receipt to taskId.
+                      const receiver = assignment && !item.planned ? timeline.childBySource.get(item.id) : null
+                      const linkedTask = receiver ?? taskTree.byId.get(item.taskId) ?? roots?.[0] ?? (channel.tasks ?? []).find(task =>
+                        task.resultId === item.id || task.questionId === item.id || task.sourceId === item.id || task.requestId === item.id)
+                      const routeLabel = dispatchLabel(channel, item, roots)
+                      const author = item.transferFromTaskId ? '任务移交' : item.author?.name || '成员'
+                      const mine = item.author?.kind === 'user'
+                      const authorMember = item.author?.kind === 'member' ? membersById.get(item.author.id) : undefined
+                      const avatarIndex = avatarIndexes.get(item.author?.id)
+                      const when = timeLabel(item.at)
+                      const badge = item.kind === 'result' ? '公开结果'
+                        : assignment ? routeLabel
+                          : item.kind === 'question' ? item.closedByTransfer ? '提问已因移交关闭' : '向你提问'
+                            : item.kind === 'answer' ? '你的答复' : ''
+                      const body = item.text ? h('div', { className: 'gc-message-body' }, sidebar.available && sidebar.browser
+                        ? channelMessageBody(item.text, url => openSidebar('browser', url)) : item.text) : null
+                      const preview = assignment && item.text?.replace(/\s+/gu, ' ')
+                      return h('article', {
+                        className: 'gc-message' + (mine && !assignment ? ' gc-mine' : ''),
+                        'data-kind': item.kind,
+                        'data-question-closed': item.closedByTransfer || undefined,
+                        'data-highlighted': highlighted === item.id || undefined,
+                        id: `gc-message-${item.id}`, tabIndex: -1, key: item.id,
                       },
+                        h('header', { className: 'gc-message-meta' },
+                          (!focus && mine) || item.transferFromTaskId ? null : authorMember ? h(MemberMenu, {
+                            ctx: props.ctx, channel, member: authorMember, avatarIndex, messageAuthor: author, busy, error, run: command,
+                          }) : h('span', { className: 'gc-message-avatar' }, h(MemberAvatar, { name: author, index: avatarIndex })),
+                          h('span', { className: 'gc-author' }, author),
+                          badge ? h('span', { className: 'gc-badge' }, badge) : null,
+                          when ? h('span', { className: 'gc-message-time' }, when) : null,
+                        ),
+                        preview?.length > 90 ? h('details', { className: 'gc-dispatch-details' },
+                          h('summary', null, preview.slice(0, 90) + '…'), body) : body,
+                        !assignment && routeLabel ? h('span', { className: 'gc-badge gc-dispatch-target' }, routeLabel) : null,
+                        item.files?.length ? h(MessageFiles, {
+                          ctx: props.ctx, files: item.files, cwd, sessionId: channel.sessionId, channelId: channel.id, onOpen: openFile,
+                        }) : null,
+                        linkedTask || item.replyTo ? h('div', { className: 'gc-message-links' },
+                          linkedTask ? h('span', {
+                            className: 'gc-badge gc-task-status', 'data-status': linkedTask.status,
+                            title: `任务 ${linkedTask.id.slice(0, 8)} · 交办人 ${linkedTask.assignedBy?.name || '成员'}`,
+                          }, statusLabel(linkedTask.status)) : null,
+                          linkedTask ? h('button', {
+                            type: 'button', className: 'gc-link gc-small', onClick: () => openTreeTask(linkedTask.id),
+                          }, '查看任务') : null,
+                          linkedTask?.requestId && linkedTask.requestId !== item.id && (!assignment || linkedTask.requestId !== item.replyTo) ? h('button', {
+                            type: 'button', className: 'gc-link gc-small',
+                            onClick: () => returnToSource(channel.id, linkedTask.requestId),
+                          }, '查看原需求') : null,
+                          item.replyTo ? h('button', {
+                            type: 'button', className: 'gc-link gc-small',
+                            onClick: () => returnToSource(channel.id, item.replyTo),
+                          }, assignment ? (item.replyTo === linkedTask?.requestId ? '查看原需求' : '查看交办来源') : '↳ 查看回复来源') : null,
+                        ) : null,
+                      )
                     }),
-                    h('button', { type: 'button', className: 'gc-button gc-file-button', disabled: busy,
-                      onClick: () => uploadInput.current?.click(),
-                    }, textFor(props.ctx, 'file.upload')),
-                    h('button', {
-                      type: 'button', className: 'gc-button gc-file-button', disabled: busy,
-                      title: '选择工作区文件作为引用，不写入成员点名文本',
-                      onClick: () => setFilePickerOpen(true),
-                    }, `＋ ${textFor(props.ctx, 'file.reference')}${picks.length ? ` · ${picks.length}` : ''}`),
-                  ),
-                  h('div', { className: 'gc-mentions', 'aria-label': '点名成员' }, members.map(member => h('button', {
-                    key: member.id, type: 'button', className: 'gc-link gc-small gc-mention',
-                    title: `点名${member.name}处理此需求`,
-                    onClick: () => setDraft(insertLeadingMention(draft, member.name, members)),
-                  }, `@${member.name}`))),
-                  h('div', { className: 'gc-send-tools' },
-                    channel.rulesVersion === 3 ? h('label', { className: 'gc-small gc-broadcast', title: '明确投递给全体在组成员' },
-                      h('input', { type: 'checkbox', checked: allMembers, disabled: busy,
-                        'aria-label': '明确投递给全体在组成员', onChange: event => setAllMembers(event.target.checked) }),
-                      '全员投递',
+                    timeline.rows.length === 0 ? h('div', { className: 'gc-empty' },
+                      h('span', { className: 'gc-channel-mark', 'aria-hidden': true }, '#'),
+                      h('h3', { className: 'gc-title' }, '还没有频道消息'),
+                      h('p', { className: 'gc-small' }, '发出第一条需求，或点名成员处理。'),
                     ) : null,
-                    h('button', {
-                      type: 'button', className: 'gc-button gc-primary', disabled: !canSend,
-                      title: uploadsPending ? textFor(props.ctx, 'file.uploadPending')
-                        : sendBlockedByFile ? textFor(props.ctx, 'file.invalidSend') : undefined,
-                      onClick: () => { void send() },
-                    }, busy ? '处理中…' : '发送'),
                   ),
                 ),
-                h('div', { className: 'gc-composer-hint gc-small' }, textFor(props.ctx, 'composer.hint')),
+                h(ChannelWidthHandles, { messagesRef, readingColumnRef }),
               ),
-              error ? h('p', { className: 'gc-error', role: 'alert' }, error) : null,
+              visibleTaskPosition === 'composer' ? taskArea : null,
+              h('footer', { className: 'gc-footer', hidden: focusTasks },
+                h('div', { className: 'gc-composer', onPaste: pasteFiles },
+                  h(UploadChips, { ctx: props.ctx, uploads, onRemove: removeUpload, busy }),
+                  h(SelectedFileChips, {
+                    ctx: props.ctx, cwd, files: picks,
+                    onRemove: removeFile, onOpen: openFile,
+                  }),
+                  h('textarea', {
+                    ref: composerRef, className: 'gc-input', rows: composerRows,
+                    'data-height-locked': composerLocked ? '' : undefined,
+                    value: draft, disabled: busy,
+                    'aria-label': '频道消息输入',
+                    placeholder: '发消息，或在开头 @成员。未点名交给组长',
+                    onChange: event => setDraft(event.target.value),
+                    onKeyDown: event => {
+                      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+                      if (event.key !== 'Enter') return
+                      event.preventDefault()
+                      if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) insertLineBreak()
+                      else void send()
+                    },
+                  }),
+                  h('div', { className: 'gc-footer-bar' },
+                    h('div', { className: 'gc-file-tools' },
+                      h('input', { ref: uploadInput, type: 'file', multiple: true, hidden: true,
+                        'aria-label': textFor(props.ctx, 'file.upload'), onChange: event => {
+                          addUploads(Array.from(event.target.files ?? []))
+                          event.target.value = ''
+                        },
+                      }),
+                      h('button', { type: 'button', className: 'gc-button gc-file-button', disabled: busy,
+                        onClick: () => uploadInput.current?.click(),
+                      }, textFor(props.ctx, 'file.upload')),
+                      h('button', {
+                        type: 'button', className: 'gc-button gc-file-button', disabled: busy,
+                        title: '选择工作区文件作为引用，不写入成员点名文本',
+                        onClick: () => setFilePickerOpen(true),
+                      }, `＋ ${textFor(props.ctx, 'file.reference')}${picks.length ? ` · ${picks.length}` : ''}`),
+                    ),
+                    h('div', { className: 'gc-mentions', 'aria-label': '点名成员' }, members.map(member => h('button', {
+                      key: member.id, type: 'button', className: 'gc-link gc-small gc-mention',
+                      title: `点名${member.name}处理此需求`,
+                      onClick: () => setDraft(insertLeadingMention(draft, member.name, members)),
+                    }, `@${member.name}`))),
+                    h('div', { className: 'gc-send-tools' },
+                      channel.rulesVersion === 3 ? h('label', { className: 'gc-small gc-broadcast', title: '明确投递给全体在组成员' },
+                        h('input', { type: 'checkbox', checked: allMembers, disabled: busy,
+                          'aria-label': '明确投递给全体在组成员', onChange: event => setAllMembers(event.target.checked) }),
+                        '全员投递',
+                      ) : null,
+                      h('button', {
+                        type: 'button', className: 'gc-button gc-primary', disabled: !canSend,
+                        title: uploadsPending ? textFor(props.ctx, 'file.uploadPending')
+                          : sendBlockedByFile ? textFor(props.ctx, 'file.invalidSend') : undefined,
+                        onClick: () => { void send() },
+                      }, busy ? '处理中…' : '发送'),
+                    ),
+                  ),
+                  h('div', { className: 'gc-composer-hint gc-small' }, textFor(props.ctx, 'composer.hint')),
+                ),
+                error ? h('p', { className: 'gc-error', role: 'alert' }, error) : null,
+              ),
             ),
             historyOpen ? h(TaskHistoryModal, {
               ctx: props.ctx, channel, tree: taskTree, taskJump, cwd, onOpenFile: openFile, busy, error, run: command,
@@ -4601,6 +5359,7 @@ window.__ModuleLoader__.load({
             }) : null,
             settingsView ? h(ChannelSettingsDialog, {
               ctx: props.ctx, channel, sessions, workspaces, channels, avatarIndexes, busy, error, run: command,
+              appearance, onChangeAppearance: next => setChannelAppearance(channel.id, next), background,
               addOnly: settingsView === 'add-member', onClose: () => setSettingsView(null),
             }) : null,
             filePickerOpen ? h(FileReferencePicker, {
@@ -4625,9 +5384,10 @@ window.__ModuleLoader__.load({
       const [range, setRange] = React.useState({ min: 640, max: 640, width: 640 })
 
       const main = () => messagesRef.current?.closest('[data-gc-reading]')
-      const limits = container => {
-        const edge = Number.parseFloat(getComputedStyle(container).getPropertyValue('--gc-reading-edge'))
-        return { min: 640, max: Math.max(640, container.clientWidth - 2 * edge) }
+      const messageArea = () => messagesRef.current?.parentElement
+      const limits = area => {
+        const edge = Number.parseFloat(getComputedStyle(area).getPropertyValue('--gc-reading-edge'))
+        return { min: 640, max: Math.max(640, area.clientWidth - 2 * edge) }
       }
       const bounded = (width, bounds) => Math.round(Math.max(bounds.min, Math.min(width, bounds.max)))
       const show = (container, width) => {
@@ -4648,7 +5408,8 @@ window.__ModuleLoader__.load({
       React.useLayoutEffect(() => {
         const container = main()
         const column = readingColumnRef.current
-        if (!container || !column) return
+        const area = messageArea()
+        if (!container || !column || !area) return
         try {
           const width = Number(window.localStorage.getItem(CHANNEL_WIDTH_STORAGE))
           if (Number.isFinite(width) && width > 0) preference.current = Math.max(640, width)
@@ -4657,12 +5418,12 @@ window.__ModuleLoader__.load({
         }
         show(container, preference.current)
         const measure = () => {
-          const next = { ...limits(container), width: column.offsetWidth }
+          const next = { ...limits(area), width: column.offsetWidth }
           setRange(current => current.width === next.width && current.max === next.max ? current : next)
         }
         measure()
         const observer = new ResizeObserver(measure)
-        observer.observe(container)
+        observer.observe(area)
         observer.observe(column)
         return () => observer.disconnect()
       }, [messagesRef, readingColumnRef])
@@ -4679,12 +5440,13 @@ window.__ModuleLoader__.load({
           onPointerDown: event => {
             const container = main()
             const column = readingColumnRef.current
-            if (!container || !column || event.button !== 0 || drag.current) return
+            const area = messageArea()
+            if (!container || !column || !area || event.button !== 0 || drag.current) return
             event.preventDefault()
             const handle = event.currentTarget
             handle.setPointerCapture(event.pointerId)
             handle.dataset.dragging = ''
-            drag.current = { id: event.pointerId, x: event.clientX, width: column.offsetWidth, bounds: limits(container), container }
+            drag.current = { id: event.pointerId, x: event.clientX, width: column.offsetWidth, bounds: limits(area), container }
           },
           onPointerMove: event => {
             const gesture = drag.current
@@ -4712,8 +5474,9 @@ window.__ModuleLoader__.load({
           },
           onKeyDown: event => {
             const container = main()
-            if (!container || drag.current) return
-            const bounds = limits(container)
+            const area = messageArea()
+            if (!container || !area || drag.current) return
+            const bounds = limits(area)
             const width = readingColumnRef.current.offsetWidth
             const step = event.shiftKey ? 96 : 24
             const next = {

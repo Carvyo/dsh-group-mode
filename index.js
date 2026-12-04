@@ -511,10 +511,21 @@ function syncReceipts(channel, row, member, session, history, reading) {
   return changed
 }
 
+function memberProfile(member, includeIntroduction) {
+  return {
+    ...authorOf(member),
+    ...(includeIntroduction && member.introduction ? { introduction: member.introduction } : {}),
+  }
+}
+
+function canReadPeerProfiles(channel, row, member) {
+  return member.id === channel.leaderId || row.planningStage === 'confirm'
+}
+
 function taskDetails(channel, row, member, receipt, { full = false } = {}) {
   const previewText = value => full ? value : value.slice(0, 1200)
   return {
-    channel: channel.name, channelId: channel.id, you: authorOf(member),
+    channel: channel.name, channelId: channel.id, you: memberProfile(member, true),
     taskId: row.id, noticeId: receipt.noticeId, receiptId: receipt.receiptId, sessionId: member.sessionId, turn: receipt.turn,
     sourceId: row.sourceId, requestId: row.requestId, parentId: row.parentId,
     instruction: previewText(row.instruction), instructionTruncated: !full && row.instruction.length > 1200,
@@ -549,14 +560,11 @@ function readResult(channel, row, member, receipt, { full = false } = {}) {
   const details = taskDetails(channel, row, member, receipt, { full })
   const question = channel.messages.find(item => item.id === questionId)
   const questionPreview = question?.closedByTransfer ? null : preview(question)
-  const canReadIntroductions = member.id === channel.leaderId || row.planningStage === 'confirm'
+  const canReadPeers = canReadPeerProfiles(channel, row, member)
   if (questionPreview && Array.isArray(question.options)) questionPreview.options = question.options
   return {
     ...details, ...fileContext(channel, request, source), leaderId: channel.leaderId,
-    members: activeMembers(channel).map(person => ({
-      ...authorOf(person),
-      ...(canReadIntroductions && person.introduction ? { introduction: person.introduction } : {}),
-    })),
+    members: activeMembers(channel).map(person => memberProfile(person, canReadPeers || person.id === member.id)),
     request: requestPreview,
     assignment: assignmentPreview,
     answers: answers.map(preview),
@@ -2728,6 +2736,45 @@ export class GroupModeService extends Service {
     }
   }
 
+  async memberModelSelection(member, signal) {
+    const agent = this.agents.get(member.sessionId)
+    if (agent) return agent.model.current() ?? this.ctx.agentDefaultModel.currentSelection()
+    if (member.ready !== false) {
+      try {
+        using observation = await this.sessionQuery.observeSession(member.sessionId, { signal })
+        const saved = observation.projections?.values?.modelSelection?.next
+        if (saved) return saved
+      } catch {
+        // Old or unavailable sessions still have the channel's saved settings.
+      }
+    }
+    if (member.provider && member.model) {
+      return { provider: member.provider, model: member.model, reasoningEffort: member.reasoningEffort }
+    }
+    return member.inheritedExecutionOptions ?? this.ctx.agentDefaultModel.currentSelection()
+  }
+
+  async readRosterModels(channel, members, signal) {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(1800)])
+    const models = new Map()
+    const people = new Map(activeMembers(channel).map(person => [person.id, person]))
+    return Promise.all(members.map(async person => {
+      const selection = await this.memberModelSelection(people.get(person.id), deadline)
+      const { provider, model } = selection ?? {}
+      if (!provider || !model) return { ...person, model: null, reasoningEffort: null, contextWindow: null }
+      const key = JSON.stringify([provider, model])
+      if (!models.has(key)) {
+        models.set(key, this.llm.resolveModelInfo(provider, model, deadline).catch(() => null))
+      }
+      const info = await models.get(key)
+      return {
+        ...person, provider, model, modelName: info?.name ?? model,
+        reasoningEffort: selection.reasoningEffort ?? info?.reasoning?.defaultEffort ?? null,
+        contextWindow: info?.context?.contextWindow ?? null,
+      }
+    }))
+  }
+
   async readContinuousTask(channel, row, member, receipt, { full = false } = {}) {
     if (row.treeRootId) {
       const root = channel.tasks.find(task => task.id === row.treeRootId)
@@ -2753,7 +2800,7 @@ export class GroupModeService extends Service {
       }
       const guidance = {
         speech: '按点名顺序提出分工、依赖和交付范围建议。只用 channel_result 保存发言。',
-        confirm: '可参考 members 中的个人介绍选择执行人。用 channel_plan 书面确认交付、执行人和依赖。用户只说交给某人时设置 recipient_id；明确要求公开汇报才设置 reporter_id。若用户未指定接收人，默认协调人汇报。',
+        confirm: '可参考 members 中的个人介绍、模型、推理等级和上下文窗口（token）选择执行人。用 channel_plan 书面确认交付、执行人和依赖。用户只说交给某人时设置 recipient_id；明确要求公开汇报才设置 reporter_id。若用户未指定接收人，默认协调人汇报。',
         execution: '执行本节点，可以用 channel_assign 拆分子任务。用 channel_result 提交内部结论和成果文件。',
         report: '核对已交接的两类材料（原需求和子任务结论），用 channel_result 公开一次正式汇报并按需附文件。',
       }
@@ -3031,6 +3078,8 @@ export class GroupModeService extends Service {
     }
     guard()
     let result = '已记录到频道'
+    let readDetails
+    let readPeerModels = false
     let settled = false
     const state = await this.store.update(ref.cwd, ref.channelId, async channel => {
       guard()
@@ -3063,7 +3112,8 @@ export class GroupModeService extends Service {
             id: leaderNotice.id, reason: leaderNotice.reason,
             blockingItems: leaderNotice.blockingItems ?? [],
           }
-          result = JSON.stringify(details)
+          readDetails = details
+          readPeerModels = canReadPeerProfiles(channel, row, member)
           return noticeChanged
         }
         if (!claim.read) throw new Error('先用 channel_read 查看受阻任务')
@@ -3091,14 +3141,15 @@ export class GroupModeService extends Service {
           receipt.hadLiveChildren = true
           changed = true
         }
-         const details = continuous ? await this.readContinuousTask(channel, row, member, receipt, { full: args.full === true })
-           : readResult(channel, row, member, receipt, { full: args.full === true })
+        const details = continuous ? await this.readContinuousTask(channel, row, member, receipt, { full: args.full === true })
+          : readResult(channel, row, member, receipt, { full: args.full === true })
         const summaryIds = details.discussions?.filter(item => item.status === 'completed').map(item => item.id)
         if (summaryIds && summaryIds.length !== (receipt.discussionSummaryIds?.length ?? 0)) {
           receipt.discussionSummaryIds = summaryIds
           changed = true
         }
-        result = JSON.stringify(details)
+        readDetails = details
+        readPeerModels = canReadPeerProfiles(channel, row, member)
         return changed
       }
       if (!claim.read || !receipt?.receiptId || receipt.turn !== entry.turn || receipt.sessionId !== exec.agent.id) throw new Error('先用 channel_read 领取此任务')
@@ -3123,7 +3174,14 @@ export class GroupModeService extends Service {
       }
       settle(channel, row, member, receipt, name, submission)
     }, false, guard)
-    if (name === 'channel_read') { guard(); claim.read = true; return result }
+    if (name === 'channel_read') {
+      if (readPeerModels && readDetails.members) {
+        readDetails.members = await this.readRosterModels(state, readDetails.members, exec.signal)
+      }
+      guard()
+      claim.read = true
+      return JSON.stringify(readDetails)
+    }
     claim.settled = settled
     this.schedule(ref.cwd, state)
     if (!entry.concluded && this.current(exec.agent) === entry && [...entry.claims.values()].every(c => c.settled || c.cancelled)) {

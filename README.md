@@ -4,7 +4,7 @@
 
 在 DSH 中用群聊式频道和任务单组织多会话协作。
 
-`0.3.3-rc.7`（预览）· 适配 DSH `0.2.2-rc.5` · 已在 Windows 上的 DSH Web 验证 · MIT
+`0.3.3-rc.15`（预览）· 适配 DSH `0.2.2-rc.5` · 已在 Windows 上的 DSH Web 验证 · MIT
 
 ![小组频道：左侧频道与本频道成员，中间任务时间线，下方进行中的任务卡](./docs/preview.png)
 
@@ -14,14 +14,14 @@
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.7) 下载 `dsh-group-mode-0.3.3-rc.7.tgz`。
+1. 从 [Releases](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.15) 下载 `dsh-group-mode-0.3.3-rc.15.tgz`。
 2. 打开 DSH 的「插件 → 添加插件 → 安装第三方插件」，把 tgz 的本机绝对路径填进「包名或地址」。
 3. 安装完成后重启 DSH。
 
 用命令行启动 Web 版时，也可以直接装：
 
 ```powershell
-dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.7.tgz
+dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.15.tgz
 ```
 
 > 清单里的 `engines.dsh` 精确锁定 `0.2.2-rc.5`，其他版本会被拒绝安装。这是刻意的，原因见[兼容性](#兼容性)。
@@ -62,6 +62,10 @@ dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.7.tgz
 
 </details>
 
+- **频道外观**　对话和专注两种布局，任务栏可放在左侧、右侧、消息上方或输入框上方。可独立设置配色和静态底图，并拖动调整消息区宽度。
+- **成员动态**　默认在频道标题旁显示，可手动收起。点动态或消息头像可打开成员菜单，也能进入成员会话。
+- **输入框**　长文本会让输入框自动增高。在「设置与成员 → 频道外观」可锁定高度。
+
 ## 怎么配模型
 
 **建议用推理能力较强的模型当组长，负责拆解、派工和验收，目标明确的子任务可交给轻量模型。** 组长也可以直接接单并交付。需要理解全局或做复杂判断的执行任务，也可以交给能力更匹配的成员。
@@ -70,7 +74,7 @@ dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.7.tgz
 
 ## 成员介绍：让组长知道谁能干什么
 
-在成员菜单里可以填一段「个人介绍」（最多 500 字）。组长和负责确认分工的协调人在读任务、出计划时会先读到它。
+在成员菜单里可以填一段「个人介绍」（最多 500 字）。组员领取任务时能读到自己的介绍。组长和负责确认分工的协调人还能查看成员的执行模型、推理等级和上下文容量（token）。
 
 它要回答的是**这个成员适合干什么、不适合干什么**，不是它有多资深：
 
@@ -111,7 +115,7 @@ dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.7.tgz
 
 此预览版只声明支持 `0.2.2-rc.5`。插件通过 DSH 的 Agent 事件跟踪会话轮次和接收队列，宿主升级后需要重新验证这些行为。升级前请查看本仓库的发行说明。 [DSH Agent 接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/core/agent/README.zh.md)
 
-**本次验证**覆盖了公开包的全新安装、重启后频道恢复、频道任务与附件、成员执行中移除。测试环境是 Windows 上的隔离 DSH Web，模型调用使用本地模拟模型。
+**本次验证**覆盖了公开包的全新安装、从上一公开版原地升级、频道任务与历史恢复、成员资料和消息头像。测试环境是 Windows 上的隔离 DSH Web，模型调用使用本地模拟模型。
 
 ## 源码
 

@@ -10,7 +10,7 @@ Create a channel in a workspace, assign work to a channel lead or individual mem
 
 This is a preview release. A fresh installation of the release package was tested on DSH Web `0.2.2-rc.5`.
 
-1. Open the [preview release](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.7) and download `dsh-group-mode-0.3.3-rc.7.tgz` from **Assets**.
+1. Open the [preview release](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.15) and download `dsh-group-mode-0.3.3-rc.15.tgz` from **Assets**.
 2. In DSH, open **Plugins → Add plugin → Install third-party plugin**. Enter the absolute path to the downloaded file in **Package name or address**. Restart DSH after installation.
 3. In the sidebar, open **New session** and choose the group option (**新建小组**).
 
@@ -29,11 +29,19 @@ This is a preview release. A fresh installation of the release package was teste
 - **Answer questions and review discussions.** In the mode that asks for your input, answer directly in the task card. In automatic mode, members can proceed on their own or ask the lead to take over. The lead can also start a five-turn discussion between two members. Read the transcript in task details and the final response in the channel timeline.
 - **Share files.** Paste or upload attachments, or reference existing workspace files. Members can submit files they created during a task or point to files already in the workspace. Supported images appear as thumbnails that open at full size.
 
+- **Channel appearance.** Choose a conversation or focus layout. Place the task panel on either side, above the messages, or above the composer. Drag to adjust the message width. Choose colors and a static background independently.
+- **Member activity.** Activity appears beside the channel title by default and can be collapsed. Click a member in the activity strip or their message avatar to open the member menu or session.
+- **Composer.** The composer grows as text wraps. You can lock its height in the channel appearance settings.
+
 ### Try a shared task
 
 Create a group with members named **Docs**, **QA**, and **Lead**, then send this message.
 
 > @Docs @QA Please review the README in parallel. Docs, check whether the installation instructions are clear. QA, try the installation steps. Once both reviews are complete, have Lead post a summary of the issues and suggested fixes.
+
+## Member profiles
+
+Members can read their own introduction when claiming a task. The lead and the member confirming a plan can also see the team’s introductions, models, reasoning levels, and context windows in tokens.
 
 ## Data and permissions
 

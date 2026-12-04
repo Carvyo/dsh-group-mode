@@ -2,17 +2,17 @@
 
 [简体中文](README.md)
 
-Organize work across DSH sessions with group-chat channels and task tickets.
+Organize work across DSH sessions with group-chat channels and task tickets. Even if you only have a rough goal, tell the lead what you want and have them break it into tasks, assign the work, and bring the results back to you.
 
 Create a channel in a workspace, assign work to a channel lead or individual members, track subtasks and handoffs, and collect results and files in the channel. Each member has a separate DSH session with its own model, reasoning level, and workspace permissions.
 
-[Changelog (Chinese)](./CHANGELOG.md) · [Release notes](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.17)
+[Changelog (Chinese)](./CHANGELOG.md) · [Release notes](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3)
 
 ## Installation and upgrades
 
-This is a preview release. A fresh installation of the release package was tested on DSH Web `0.2.2-rc.5`.
+Version `0.3.3` supports DSH `0.2.2-rc.5`. A fresh installation and an in-place upgrade from the GitHub `rc.17` preview were tested on Windows with DSH Web.
 
-1. [Download dsh-group-mode-0.3.3-rc.17.tgz](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.3-rc.17/dsh-group-mode-0.3.3-rc.17.tgz).
+1. [Download dsh-group-mode-0.3.3.tgz](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.3/dsh-group-mode-0.3.3.tgz).
 2. In DSH, open **Plugins → Add plugin → Install third-party plugin**. Enter the absolute path to the downloaded file in **Package name or address**. Restart DSH after installation.
 3. In the sidebar, open **New session** and choose the group option (**新建小组**).
 
@@ -33,7 +33,8 @@ To upgrade the GitHub version, install the archive over the existing installatio
 - **Answer questions and review discussions.** In the mode that asks for your input, answer directly in the task card. In automatic mode, members can proceed on their own or ask the lead to take over. The lead can also start a five-turn discussion between two members. Read the transcript in task details and the final response in the channel timeline.
 - **Share files.** Paste or upload attachments, or reference existing workspace files. Members can submit files they created during a task or point to files already in the workspace. Supported images appear as thumbnails that open at full size.
 
-- **Channel appearance.** Choose a conversation or focus layout. Place the task panel on either side, above the messages, or above the composer. Drag to adjust the message width. Choose colors and a static background independently.
+- **Channel settings.** Channel rules appear first, with explanations for both request-handling modes. The member list starts collapsed and scrolls within its own panel when expanded.
+- **Channel appearance.** Expand the appearance panel to change the conversation layout, task panel position, colors and background, or composer height. Drag to adjust the message width.
 - **Member activity.** Activity appears beside the channel title by default and can be collapsed. Click a member in the activity strip or their message avatar to open the member menu or session.
 - **Composer.** The composer grows as text wraps. You can lock its height in the channel appearance settings.
 

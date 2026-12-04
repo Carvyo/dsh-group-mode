@@ -2,9 +2,9 @@
 
 [English](README.en.md)
 
-在 DSH 中用群聊式频道和任务单组织多会话协作。
+在 DSH 中用群聊式频道和任务单组织多会话协作。哪怕只有一个大致目标，也可以直接「许愿」，让组长拆成任务、安排成员执行，再把结果汇总给你。
 
-`0.3.3-rc.17`（预览）· 适配 DSH `0.2.2-rc.5` · 已在 Windows 上的 DSH Web 验证 · MIT
+`0.3.3` 正式版· 适配 DSH `0.2.2-rc.5` · 已在 Windows 上的 DSH Web 验证 · MIT
 
 ![小组频道：左侧频道与本频道成员，中间任务时间线，下方进行中的任务卡](./docs/preview.png)
 
@@ -12,18 +12,18 @@
 
 小组模式适合需要多轮派工、交接和人工判断的工作。**频道**负责保存需求、任务进展和交付，成员各自在独立的 DSH 会话里执行。你可以在频道里回答成员的问题、把受阻任务移交给别人，也可以打开成员单聊补充背景。
 
-[更新日志](./CHANGELOG.md) · [本版发布说明](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.17)
+[更新日志](./CHANGELOG.md) · [本版发布说明](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3)
 
 ## 安装与升级
 
-1. [下载 dsh-group-mode-0.3.3-rc.17.tgz](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.3-rc.17/dsh-group-mode-0.3.3-rc.17.tgz)。
+1. [下载 dsh-group-mode-0.3.3.tgz](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.3/dsh-group-mode-0.3.3.tgz)。
 2. 打开 DSH 的「插件 → 添加插件 → 安装第三方插件」，把 tgz 的本机绝对路径填进「包名或地址」。
-3. 安装后重启 DSH。已安装 GitHub 公开版的用户可用同样步骤原地升级。若之前安装的是 @local/dsh-group-mode 本地测试版，请继续使用同包名的本地升级包。
+3. 安装后重启 DSH。已安装 GitHub 公开版的用户可用同样步骤原地升级。若之前安装的是 @local/dsh-group-mode，请继续使用同包名的本地包。
 
 用命令行启动 Web 版时，也可以直接装：
 
 ```powershell
-dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.17.tgz
+dsh plugin --profile web add .\dsh-group-mode-0.3.3.tgz
 ```
 
 > 清单里的 `engines.dsh` 精确锁定 `0.2.2-rc.5`，其他版本会被拒绝安装。这是刻意的，原因见[兼容性](#兼容性)。
@@ -64,7 +64,8 @@ dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.17.tgz
 
 </details>
 
-- **频道外观**　对话和专注两种布局，任务栏可放在左侧、右侧、消息上方或输入框上方。可独立设置配色和静态底图，并拖动调整消息区宽度。
+- **频道设置**　频道规则置顶。需求处理提供「询问我」和「自动处理」，成员列表默认收起，展开后可在列表内滚动。
+- **频道外观**　在「设置与成员」中展开「频道外观」，即可配置消息布局、任务栏位置、配色与静态底图以及输入框高度。消息区宽度仍可拖动调整。
 - **成员动态**　默认在频道标题旁显示，可手动收起。点动态或消息头像可打开成员菜单，也能进入成员会话。
 - **输入框**　长文本会让输入框自动增高。在「设置与成员 → 频道外观」可锁定高度。
 
@@ -115,9 +116,9 @@ dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.17.tgz
 | macOS / Linux | ⚠️ 未验证 |
 | 其他模型供应商 | ⚠️ 未验证 |
 
-此预览版只声明支持 `0.2.2-rc.5`。插件通过 DSH 的 Agent 事件跟踪会话轮次和接收队列，宿主升级后需要重新验证这些行为。升级前请查看本仓库的发行说明。 [DSH Agent 接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/core/agent/README.zh.md)
+此版本只声明支持 `0.2.2-rc.5`。插件通过 DSH 的 Agent 事件跟踪会话轮次和接收队列，宿主升级后需要重新验证这些行为。升级前请查看本仓库的发行说明。 [DSH Agent 接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/core/agent/README.zh.md)
 
-**本次验证**覆盖了公开包的全新安装、从上一公开版原地升级、重启后保留任务历史，以及任务暂停、重发、移交、五分钟提醒和全员投递提示。测试环境是 Windows 上的隔离 DSH Web，模型调用使用本地模拟模型。
+**本次验证**覆盖了公开包的全新安装、从 GitHub 预览版 `rc.17` 原地升级、重启后保留任务历史，以及 100 位成员时的设置界面、窄窗和规则保存。测试环境是 Windows 上的隔离 DSH Web，模型调用使用本地模拟模型。
 
 ## 源码
 
@@ -125,7 +126,6 @@ dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.17.tgz
 
 ## 已知限制
 
-- 预览版：数据格式和界面可能随 DSH 版本调整，不建议放在关键交付链路上。
 - 界面以中文为主，部分界面元素支持英文。
 - 单条消息最多 12 个附件、单个不超过 20 MiB、合计不超过 50 MiB，与工作区文件引用合计最多 24 个。
 - 安装后会启用 DSH 自带的浏览器标签（频道里的「新开网页」依赖它），可以在插件设置里关掉。

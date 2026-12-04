@@ -511,6 +511,13 @@ window.__ModuleLoader__.load({
       .gc-modal-section{margin:14px 0 0;padding:13px 14px;border:1px solid var(--gc-divider);border-radius:12px;min-width:0;background:var(--gc-canvas)}
       .gc-modal-section>.gc-subtitle:first-child{margin-top:0;color:var(--gc-ink)}
       .gc-modal .gc-stack,.gc-modal .gc-choice-field{margin:9px 0}
+      .gc-settings-mode{border:0;padding:0;margin:9px 0;min-width:0}
+      .gc-settings-mode-options{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:6px 10px}
+      .gc-settings-summary{cursor:pointer;font-weight:650}
+      .gc-settings-summary .gc-small{margin-inline-start:8px;font-weight:400}
+      .gc-settings-member-list{
+        max-height:min(42dvh,360px);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;margin-top:8px;
+      }
       .gc-workspace-path{overflow-wrap:anywhere}
       .gc-workspace-directory{padding:9px;border:1px solid var(--gc-user-border);border-radius:9px;background:var(--gc-surface)}
       .gc-workspace-directory-list{overflow:auto;max-height:155px;margin:6px 0}
@@ -795,6 +802,8 @@ window.__ModuleLoader__.load({
       .gc-background-choices{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
       .gc-background-preview{width:66px;height:40px;object-fit:cover;border:1px solid var(--gc-border);border-radius:5px}
       .gc-appearance-note{margin:7px 0 0}
+      .gc-appearance-background{min-width:0;margin:10px 0 0;padding:6px 0 0;border:0;border-block-start:1px solid var(--gc-divider)}
+      .gc-appearance-background>legend{padding:0 6px 0 0;font-weight:600}
       @media(max-width:650px){
         .gc-modal-backdrop{padding:8px}
         .gc-modal{max-height:calc(100dvh - 16px);padding:12px}
@@ -1121,6 +1130,7 @@ window.__ModuleLoader__.load({
         'focus.label': '专注视图',
         'focus.messages': '消息',
         'focus.tasks': '任务',
+        'appearance.colorsAndBackground': '配色与底图',
         'background.label': '底图',
         'background.default': '跟随布局和配色',
         'background.custom': '使用自选静态图片',
@@ -1308,6 +1318,7 @@ window.__ModuleLoader__.load({
         'focus.label': 'Focus view',
         'focus.messages': 'Messages',
         'focus.tasks': 'Tasks',
+        'appearance.colorsAndBackground': 'Colors and background',
         'background.label': 'Background',
         'background.default': 'Follow layout and colors',
         'background.custom': 'Using a custom still image',
@@ -3749,7 +3760,7 @@ window.__ModuleLoader__.load({
           setSaving(false)
         }
       }
-      return h('fieldset', { className: 'gc-appearance', disabled: saving },
+      return h('fieldset', { className: 'gc-appearance-background', disabled: saving },
         h('legend', null, textFor(ctx, 'background.label')),
         h('div', { className: 'gc-background-choices' },
           background.url ? h('img', { className: 'gc-background-preview', src: background.url, alt: '' }) : null,
@@ -3774,7 +3785,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ChannelAppearancePicker({ ctx, appearance, onChange }) {
+    function ChannelAppearancePicker({ ctx, appearance, onChange, background }) {
       const group = React.useId()
       const layouts = [
         { value: 'conversation', title: textFor(ctx, 'appearance.conversation'), description: textFor(ctx, 'appearance.conversationDescription') },
@@ -3787,7 +3798,8 @@ window.__ModuleLoader__.load({
         { value: 'amber', title: textFor(ctx, 'appearance.amber') },
         { value: 'violet', title: textFor(ctx, 'appearance.violet') },
       ]
-      return h('div', { role: 'group', 'aria-label': textFor(ctx, 'appearance.label') },
+      return h('details', { className: 'gc-modal-section' },
+        h('summary', { className: 'gc-settings-summary' }, textFor(ctx, 'appearance.label')),
         h('fieldset', { className: 'gc-appearance', 'aria-describedby': group + '-note' },
           h('legend', null, textFor(ctx, 'appearance.layout')),
           h('div', { className: 'gc-appearance-options' }, layouts.map(({ value, title, description }) =>
@@ -3820,7 +3832,7 @@ window.__ModuleLoader__.load({
           h('p', { id: group + '-task-position-hint', className: 'gc-small gc-appearance-note' }, textFor(ctx, 'taskPosition.hint')),
         ),
         h('fieldset', { className: 'gc-appearance', 'aria-describedby': group + '-note' },
-          h('legend', null, textFor(ctx, 'appearance.palette')),
+          h('legend', null, textFor(ctx, 'appearance.colorsAndBackground')),
           h('div', { className: 'gc-palette-options' }, palettes.map(({ value, title }) =>
             h('label', { key: value, className: 'gc-appearance-choice' },
               h('input', {
@@ -3831,6 +3843,7 @@ window.__ModuleLoader__.load({
               h('span', null, title),
             ),
           )),
+          h(ChannelBackgroundPicker, { ctx, background }),
         ),
         h('fieldset', { className: 'gc-appearance' },
           h('legend', null, textFor(ctx, 'composer.settings')),
@@ -3854,6 +3867,9 @@ window.__ModuleLoader__.load({
       const { ctx, channel, sessions, workspaces, channels, avatarIndexes, busy, error, run, onClose, addOnly } = props
       const roster = usePresetRoster(ctx)
       const permissions = usePermissionPresets(ctx)
+      const members = activeMembers(channel)
+      const availableLeaders = members.filter(member => member.ready !== false)
+      const [membersVisited, setMembersVisited] = React.useState(false)
       const [channelMode, setChannelMode] = React.useState(channel.mode || 'ask')
       const [leaderId, setLeaderId] = React.useState(channel.leaderId || '')
       const [description, setDescription] = React.useState(channel.instructions || '')
@@ -3975,22 +3991,32 @@ window.__ModuleLoader__.load({
           h('button', { className: 'gc-button', type: 'button', onClick: onClose }, '关闭'),
         ),
         error ? h('p', { className: 'gc-error' }, error) : null,
-        !addOnly && h(ChannelAppearancePicker, { ctx, appearance: props.appearance, onChange: props.onChangeAppearance }),
-        !addOnly && h(ChannelBackgroundPicker, { ctx, channelId: channel.id, background: props.background, key: channel.id }),
-        !addOnly && h('section', { className: 'gc-modal-section', 'aria-label': '频道配置' },
-          h(ChoiceRow, {
-            label: '需求处理（点选）',
-            value: channelMode, disabled: busy,
-            onPick: setChannelMode,
-            options: [{ value: 'ask', name: '询问我', description: '目标不明确时向用户确认' }, { value: 'auto', name: '自动处理', description: '成员自行判断或交给组长' }],
-          }),
-          h(ChoiceRow, {
-            label: '组长（点选）',
-            value: leaderId, disabled: busy,
-            onPick: setLeaderId,
-            options: activeMembers(channel).filter(member => member.ready !== false)
-              .map(member => ({ value: member.id, name: member.name })),
-          }),
+        !addOnly && h('section', { className: 'gc-modal-section', 'aria-labelledby': 'gc-channel-rules' },
+          h('h3', { className: 'gc-subtitle', id: 'gc-channel-rules' }, '频道规则'),
+          h('fieldset', { className: 'gc-settings-mode' },
+            h('legend', { className: 'gc-field-label' }, '需求处理'),
+            h('div', { className: 'gc-settings-mode-options' }, [
+              { value: 'ask', name: '询问我', hint: '适合想自己定细节的请求，有疑问会先问你。' },
+              { value: 'auto', name: '自动处理', hint: '适合「许愿」式请求，组长会代为处理疑问。' },
+            ].map(({ value, name, hint }) => h(React.Fragment, { key: value },
+              h('button', {
+                type: 'button', className: 'gc-button' + (channelMode === value ? ' gc-active' : ''),
+                disabled: busy, 'aria-pressed': channelMode === value, 'aria-describedby': 'gc-channel-mode-' + value,
+                onClick: () => setChannelMode(value),
+              }, name),
+              h('span', { className: 'gc-small', id: 'gc-channel-mode-' + value }, hint),
+            ))),
+          ),
+          h('label', { className: 'gc-stack' }, '组长',
+            h('select', {
+              className: 'gc-select', disabled: busy,
+              value: availableLeaders.some(member => member.id === leaderId) ? leaderId : '',
+              onChange: event => setLeaderId(event.target.value),
+            },
+              h('option', { value: '', disabled: true }, '选择组长'),
+              availableLeaders.map(member => h('option', { key: member.id, value: member.id }, member.name)),
+            ),
+          ),
           h('label', { className: 'gc-stack', style: { marginTop: 8 } }, '频道说明', h('textarea', {
             className: 'gc-input', rows: 4, maxLength: 8000, value: description, disabled: busy,
             placeholder: '说明小组背景、边界、输出格式或协作约定',
@@ -4001,107 +4027,117 @@ window.__ModuleLoader__.load({
             onClick: () => { void saveSettings() },
           }, '保存频道设置')),
         ),
-        !addOnly && h('section', { className: 'gc-modal-section', 'aria-label': '频道成员' },
-          h('h3', { className: 'gc-subtitle' }, `成员（${activeMembers(channel).length} 位在组 · ${channel.members.length - activeMembers(channel).length} 位已移除}`),
-          channel.members.map(member => {
-            const draft = optionsFor(member)
-            const draftModel = roster.models.find(row => row.provider === draft.provider && row.id === draft.model)
-            const permissionRows = permissionOptions(ctx, permissions)
-            const stalePermission = Boolean(draft.permissionPreset)
-              && !permissionRows.some(row => row.value === draft.permissionPreset)
-            const changed = draft.provider !== member.provider || draft.model !== member.model
-              || draft.reasoningEffort !== member.reasoningEffort || draft.permissionPreset !== member.permissionPreset
-            const pending = member.executionOptions
-            const pendingDiff = pending && (pending.provider !== member.provider || pending.model !== member.model
-              || pending.reasoningEffort !== member.reasoningEffort || pending.permissionPreset !== member.permissionPreset)
-            return h('div', { key: member.id, className: 'gc-member-admin', role: 'group', 'aria-label': member.name },
-              h('div', null,
-                h('div', { className: 'gc-row gc-member-admin-title' },
-                  h(MemberAvatar, { name: member.name, index: avatarIndexes.get(member.id) }),
-                  h('input', {
-                    className: 'gc-input', value: renameDrafts[member.id] ?? member.name, maxLength: 64,
-                    disabled: busy || Boolean(member.removedAt),
-                    onChange: event => setRenameDrafts(current => ({ ...current, [member.id]: event.target.value })),
-                  }),
-                  member.id === channel.leaderId && !member.removedAt ? h('span', { className: 'gc-badge' }, '组长') : null,
-                ),
-                h('div', { className: 'gc-small' }, member.removedAt
-                  ? '已移出小组；单聊与历史保留，可继续打开查看'
-                  : `${member.preset || '临时模型'}${member.ready === false ? ' · 准备中' : ''}${member.fork ? ` · 副本自 ${sessions.byId[member.fork.sourceSessionId]?.displayTitle || member.fork.sourceSessionId}` : ''}${` · ${textFor(ctx, 'member.current')} ${member.model || textFor(ctx, 'member.roleModel')}${member.reasoningEffort ? ` · ${member.reasoningEffort}` : ` · ${textFor(ctx, 'member.roleEffort')}`}${member.permissionPreset ? ` · ${permissionLabel(ctx, permissions, member.permissionPreset)}` : ` · ${permissionDefaultLabel(ctx, permissions)}`}`}`),
-                pendingDiff ? h('div', { className: 'gc-small', style: { marginTop: 2 } },
-                  `${textFor(ctx, 'member.pending')} ${pending.model || textFor(ctx, 'member.roleModel')} · ${pending.reasoningEffort || textFor(ctx, 'member.roleEffort')} · ${pending.permissionPreset ? permissionLabel(ctx, permissions, pending.permissionPreset) : permissionDefaultLabel(ctx, permissions)} · ${textFor(ctx, 'member.applied')}`,
-                ) : null,
-                roster.loading ? h('p', { className: 'gc-small' }, '正在读取模型与角色目录…') : null,
-                roster.error ? h('p', { className: 'gc-error gc-small' }, `目录读取失败：${roster.error}`) : null,
-                permissions.loading ? h('p', { className: 'gc-small' }, '正在读取权限等级目录…') : null,
-                permissions.error ? h('p', { className: 'gc-error gc-small' }, `权限目录读取失败：${permissions.error}`) : null,
-                h('div', { className: 'gc-member-options' },
-                  h('select', {
-                    className: 'gc-select', value: draft.provider && draft.model ? `${draft.provider}/${draft.model}` : '',
-                    disabled: busy || Boolean(member.removedAt), title: textFor(ctx, 'member.model'),
-                    onChange: event => {
-                      const picked = roster.models.find(row => `${row.provider}/${row.id}` === event.target.value)
-                      setMemberOption(member, { provider: picked?.provider, model: picked?.id, reasoningEffort: undefined })
-                    },
-                  }, [h('option', { key: 'none', value: '' }, member.preset ? textFor(ctx, 'member.roleModel') : '不改变模型'), ...roster.models.map(row => h('option', {
-                    key: `${row.provider}/${row.id}`, value: `${row.provider}/${row.id}`,
-                  }, `${row.providerName || row.provider} / ${row.name || row.id}`))]),
-                  h('select', {
-                    className: 'gc-select', value: draft.reasoningEffort ?? '',
-                    disabled: busy || Boolean(member.removedAt) || !draftModel, title: textFor(ctx, 'member.effort'),
-                    onChange: event => setMemberOption(member, { reasoningEffort: event.target.value || undefined }),
-                  }, [h('option', { key: 'default', value: '' }, draftModel ? textFor(ctx, 'member.effortDefault') : textFor(ctx, 'member.roleEffort')), ...(draftModel?.efforts ?? []).map(row => h('option', {
-                    key: row.id, value: row.id,
-                  }, row.name || row.id))]),
-                  h('select', {
-                    className: 'gc-select', value: draft.permissionPreset ?? '',
-                    disabled: busy || Boolean(member.removedAt) || !permissionRows.length, title: textFor(ctx, 'member.permission'),
-                    onChange: event => setMemberOption(member, { permissionPreset: event.target.value || undefined }),
-                  }, [
-                    h('option', { key: 'default', value: '' }, permissionDefaultLabel(ctx, permissions)),
-                    ...(stalePermission ? [h('option', {
-                      key: 'stale', value: draft.permissionPreset, disabled: true,
-                    }, textFor(ctx, 'member.permissionStale', { value: draft.permissionPreset }))] : []),
-                    ...permissionRows.map(row => h('option', {
-                      key: row.value, value: row.value, title: row.description,
-                    }, row.label)),
-                  ]),
-                  !member.removedAt ? h('div', { className: 'gc-member-option-resets' },
-                    h('button', {
-                      type: 'button', className: 'gc-button', disabled: busy,
-                      title: '恢复继承的模型与推理默认',
-                      onClick: () => { void restoreDefaults(member, ['provider', 'model', 'reasoningEffort']) },
-                    }, textFor(ctx, 'member.clearModel')),
-                    h('button', {
-                      type: 'button', className: 'gc-button', disabled: busy,
-                      onClick: () => { void restoreDefaults(member, ['permissionPreset']) },
-                    }, textFor(ctx, 'member.restorePermission')),
+        !addOnly && h(ChannelAppearancePicker, {
+          ctx, appearance: props.appearance, onChange: props.onChangeAppearance, background: props.background,
+        }),
+        !addOnly && h('details', {
+          className: 'gc-modal-section',
+          onToggle: event => { if (event.currentTarget.open) setMembersVisited(true) },
+        },
+          h('summary', { className: 'gc-settings-summary' }, '成员列表',
+            h('span', { className: 'gc-small' }, members.length + ' 位在组 · ' + (channel.members.length - members.length) + ' 位已移除'),
+          ),
+          membersVisited && h('div', { className: 'gc-settings-member-list', role: 'group', 'aria-label': '成员管理', tabIndex: 0 },
+            channel.members.map(member => {
+              const draft = optionsFor(member)
+              const draftModel = roster.models.find(row => row.provider === draft.provider && row.id === draft.model)
+              const permissionRows = permissionOptions(ctx, permissions)
+              const stalePermission = Boolean(draft.permissionPreset)
+                && !permissionRows.some(row => row.value === draft.permissionPreset)
+              const changed = draft.provider !== member.provider || draft.model !== member.model
+                || draft.reasoningEffort !== member.reasoningEffort || draft.permissionPreset !== member.permissionPreset
+              const pending = member.executionOptions
+              const pendingDiff = pending && (pending.provider !== member.provider || pending.model !== member.model
+                || pending.reasoningEffort !== member.reasoningEffort || pending.permissionPreset !== member.permissionPreset)
+              return h('div', { key: member.id, className: 'gc-member-admin', role: 'group', 'aria-label': member.name },
+                h('div', null,
+                  h('div', { className: 'gc-row gc-member-admin-title' },
+                    h(MemberAvatar, { name: member.name, index: avatarIndexes.get(member.id) }),
+                    h('input', {
+                      className: 'gc-input', value: renameDrafts[member.id] ?? member.name, maxLength: 64,
+                      disabled: busy || Boolean(member.removedAt),
+                      onChange: event => setRenameDrafts(current => ({ ...current, [member.id]: event.target.value })),
+                    }),
+                    member.id === channel.leaderId && !member.removedAt ? h('span', { className: 'gc-badge' }, '组长') : null,
+                  ),
+                  h('div', { className: 'gc-small' }, member.removedAt
+                    ? '已移出小组；单聊与历史保留，可继续打开查看'
+                    : `${member.preset || '临时模型'}${member.ready === false ? ' · 准备中' : ''}${member.fork ? ` · 副本自 ${sessions.byId[member.fork.sourceSessionId]?.displayTitle || member.fork.sourceSessionId}` : ''}${` · ${textFor(ctx, 'member.current')} ${member.model || textFor(ctx, 'member.roleModel')}${member.reasoningEffort ? ` · ${member.reasoningEffort}` : ` · ${textFor(ctx, 'member.roleEffort')}`}${member.permissionPreset ? ` · ${permissionLabel(ctx, permissions, member.permissionPreset)}` : ` · ${permissionDefaultLabel(ctx, permissions)}`}`}`),
+                  pendingDiff ? h('div', { className: 'gc-small', style: { marginTop: 2 } },
+                    `${textFor(ctx, 'member.pending')} ${pending.model || textFor(ctx, 'member.roleModel')} · ${pending.reasoningEffort || textFor(ctx, 'member.roleEffort')} · ${pending.permissionPreset ? permissionLabel(ctx, permissions, pending.permissionPreset) : permissionDefaultLabel(ctx, permissions)} · ${textFor(ctx, 'member.applied')}`,
                   ) : null,
+                  roster.loading ? h('p', { className: 'gc-small' }, '正在读取模型与角色目录…') : null,
+                  roster.error ? h('p', { className: 'gc-error gc-small' }, `目录读取失败：${roster.error}`) : null,
+                  permissions.loading ? h('p', { className: 'gc-small' }, '正在读取权限等级目录…') : null,
+                  permissions.error ? h('p', { className: 'gc-error gc-small' }, `权限目录读取失败：${permissions.error}`) : null,
+                  h('div', { className: 'gc-member-options' },
+                    h('select', {
+                      className: 'gc-select', value: draft.provider && draft.model ? `${draft.provider}/${draft.model}` : '',
+                      disabled: busy || Boolean(member.removedAt), title: textFor(ctx, 'member.model'),
+                      onChange: event => {
+                        const picked = roster.models.find(row => `${row.provider}/${row.id}` === event.target.value)
+                        setMemberOption(member, { provider: picked?.provider, model: picked?.id, reasoningEffort: undefined })
+                      },
+                    }, [h('option', { key: 'none', value: '' }, member.preset ? textFor(ctx, 'member.roleModel') : '不改变模型'), ...roster.models.map(row => h('option', {
+                      key: `${row.provider}/${row.id}`, value: `${row.provider}/${row.id}`,
+                    }, `${row.providerName || row.provider} / ${row.name || row.id}`))]),
+                    h('select', {
+                      className: 'gc-select', value: draft.reasoningEffort ?? '',
+                      disabled: busy || Boolean(member.removedAt) || !draftModel, title: textFor(ctx, 'member.effort'),
+                      onChange: event => setMemberOption(member, { reasoningEffort: event.target.value || undefined }),
+                    }, [h('option', { key: 'default', value: '' }, draftModel ? textFor(ctx, 'member.effortDefault') : textFor(ctx, 'member.roleEffort')), ...(draftModel?.efforts ?? []).map(row => h('option', {
+                      key: row.id, value: row.id,
+                    }, row.name || row.id))]),
+                    h('select', {
+                      className: 'gc-select', value: draft.permissionPreset ?? '',
+                      disabled: busy || Boolean(member.removedAt) || !permissionRows.length, title: textFor(ctx, 'member.permission'),
+                      onChange: event => setMemberOption(member, { permissionPreset: event.target.value || undefined }),
+                    }, [
+                      h('option', { key: 'default', value: '' }, permissionDefaultLabel(ctx, permissions)),
+                      ...(stalePermission ? [h('option', {
+                        key: 'stale', value: draft.permissionPreset, disabled: true,
+                      }, textFor(ctx, 'member.permissionStale', { value: draft.permissionPreset }))] : []),
+                      ...permissionRows.map(row => h('option', {
+                        key: row.value, value: row.value, title: row.description,
+                      }, row.label)),
+                    ]),
+                    !member.removedAt ? h('div', { className: 'gc-member-option-resets' },
+                      h('button', {
+                        type: 'button', className: 'gc-button', disabled: busy,
+                        title: '恢复继承的模型与推理默认',
+                        onClick: () => { void restoreDefaults(member, ['provider', 'model', 'reasoningEffort']) },
+                      }, textFor(ctx, 'member.clearModel')),
+                      h('button', {
+                        type: 'button', className: 'gc-button', disabled: busy,
+                        onClick: () => { void restoreDefaults(member, ['permissionPreset']) },
+                      }, textFor(ctx, 'member.restorePermission')),
+                    ) : null,
+                  ),
                 ),
-              ),
-              !member.removedAt ? h(MemberIntroductionEditor, { member, busy, run }) : null,
-              h('div', { className: 'gc-member-toolbar' },
-                !member.removedAt ? h('button', {
-                  type: 'button', className: 'gc-button', disabled: busy || renameDrafts[member.id] === undefined,
-                  onClick: () => { void renameMember(member) },
-                }, '改名') : null,
-                !member.removedAt ? h('button', {
-                  type: 'button', className: 'gc-button', disabled: busy || !changed,
-                  title: '写入该成员会话，下一轮开始前生效',
-                  onClick: () => { void saveMemberOptions(member) },
-                }, textFor(ctx, 'member.save')) : null,
-                !member.removedAt && channel.rulesVersion !== 3 ? h('span', { className: 'gc-small' }, '旧频道尚未支持保存执行选项') : null,
-                !member.removedAt ? h('button', {
-                  type: 'button', className: 'gc-button', disabled: busy || member.id === leaderId,
-                  title: member.id === leaderId ? '请先指定另一位组长' : '移除后保留会话历史',
-                  onClick: () => { void confirmMemberRemoval(channel, member, run) },
-                }, '移除') : null,
-                h('button', {
-                  type: 'button', className: 'gc-button', onClick: () => ctx.uiWorkspace.openSession(member.sessionId),
-                }, '打开单聊'),
-              ),
-            )
-          }),
+                !member.removedAt ? h(MemberIntroductionEditor, { member, busy, run }) : null,
+                h('div', { className: 'gc-member-toolbar' },
+                  !member.removedAt ? h('button', {
+                    type: 'button', className: 'gc-button', disabled: busy || renameDrafts[member.id] === undefined,
+                    onClick: () => { void renameMember(member) },
+                  }, '改名') : null,
+                  !member.removedAt ? h('button', {
+                    type: 'button', className: 'gc-button', disabled: busy || !changed,
+                    title: '写入该成员会话，下一轮开始前生效',
+                    onClick: () => { void saveMemberOptions(member) },
+                  }, textFor(ctx, 'member.save')) : null,
+                  !member.removedAt && channel.rulesVersion !== 3 ? h('span', { className: 'gc-small' }, '旧频道尚未支持保存执行选项') : null,
+                  !member.removedAt ? h('button', {
+                    type: 'button', className: 'gc-button', disabled: busy || member.id === leaderId,
+                    title: member.id === leaderId ? '请先指定另一位组长' : '移除后保留会话历史',
+                    onClick: () => { void confirmMemberRemoval(channel, member, run) },
+                  }, '移除') : null,
+                  h('button', {
+                    type: 'button', className: 'gc-button', onClick: () => ctx.uiWorkspace.openSession(member.sessionId),
+                  }, '打开单聊'),
+                ),
+              )
+            }),
+          ),
         ),
         h('section', { className: 'gc-modal-section', 'aria-label': '从已有会话添加成员' },
           h('h3', { className: 'gc-subtitle' }, '从已有会话添加成员'),
@@ -5731,6 +5767,7 @@ window.__ModuleLoader__.load({
               onClose: () => { setTaskJump(null); setHistoryOpen(false) },
             }) : null,
             settingsView ? h(ChannelSettingsDialog, {
+              key: channel.id + ':' + settingsView,
               ctx: props.ctx, channel, sessions, workspaces, channels, avatarIndexes, busy, error, run: command,
               appearance, onChangeAppearance: next => setChannelAppearance(channel.id, next), background,
               addOnly: settingsView === 'add-member', onClose: () => setSettingsView(null),

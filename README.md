@@ -1,10 +1,10 @@
-﻿# DSH 小组模式 · dsh-group-mode
+# DSH 小组模式 · dsh-group-mode
 
 [English](README.en.md)
 
-给 DeepSeek Harness（DSH）加一层「群聊式」多智能体协作：在工作区里开频道，把需求派给具名成员，每人一条独立的 DSH 会话，过程和成果都留在频道里。
+在 DSH 中用群聊式频道和任务单组织多会话协作。
 
-`0.3.3-rc.6`（预览）· 适配 DSH `0.2.2-rc.5` · 已在 Windows 上的 DSH Web 验证 · MIT
+`0.3.3-rc.7`（预览）· 适配 DSH `0.2.2-rc.5` · 已在 Windows 上的 DSH Web 验证 · MIT
 
 ![小组频道：左侧频道与本频道成员，中间任务时间线，下方进行中的任务卡](./docs/preview.png)
 
@@ -14,14 +14,14 @@
 
 ## 安装
 
-1. 从 [Releases](https://github.com/Carvyo/dsh-group-mode/releases) 下载 `dsh-group-mode-0.3.3-rc.6.tgz`。
+1. 从 [Releases](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.7) 下载 `dsh-group-mode-0.3.3-rc.7.tgz`。
 2. 打开 DSH 的「插件 → 添加插件 → 安装第三方插件」，把 tgz 的本机绝对路径填进「包名或地址」。
 3. 安装完成后重启 DSH。
 
 用命令行启动 Web 版时，也可以直接装：
 
 ```powershell
-dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.6.tgz
+dsh plugin --profile web add .\dsh-group-mode-0.3.3-rc.7.tgz
 ```
 
 > 清单里的 `engines.dsh` 精确锁定 `0.2.2-rc.5`，其他版本会被拒绝安装。这是刻意的，原因见[兼容性](#兼容性)。

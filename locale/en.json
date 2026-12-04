@@ -1,1 +1,7 @@
-{"meta":{"title":"Group channels","description":"Create channels, assign work to named members, and open private conversations.","detail":"README.md"}}
+{
+  "meta": {
+    "title": "Group channels",
+    "description": "Organize work across DSH sessions with group-chat channels and task tickets.",
+    "detail": "README.en.md"
+  }
+}

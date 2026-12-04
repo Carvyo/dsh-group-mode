@@ -1,14 +1,16 @@
-﻿# DSH Group Mode
+# DSH Group Mode
 
 [简体中文](README.md)
 
-DSH Group Mode (`dsh-group-mode`) is a multi-agent collaboration plugin for DeepSeek Harness (DSH). Create a channel in a workspace, assign work to a channel lead or individual members, track subtasks and handoffs, and collect results and files in the channel. Each member has a separate DSH session with its own model, reasoning level, and workspace permissions.
+Organize work across DSH sessions with group-chat channels and task tickets.
+
+Create a channel in a workspace, assign work to a channel lead or individual members, track subtasks and handoffs, and collect results and files in the channel. Each member has a separate DSH session with its own model, reasoning level, and workspace permissions.
 
 ## Installation
 
 This is a preview release. A fresh installation of the release package was tested on DSH Web `0.2.2-rc.5`.
 
-1. Open the [first preview release](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.6) and download `dsh-group-mode-0.3.3-rc.6.tgz` from **Assets**.
+1. Open the [preview release](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3-rc.7) and download `dsh-group-mode-0.3.3-rc.7.tgz` from **Assets**.
 2. In DSH, open **Plugins → Add plugin → Install third-party plugin**. Enter the absolute path to the downloaded file in **Package name or address**. Restart DSH after installation.
 3. In the sidebar, open **New session** and choose the group option (**新建小组**).
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-group-mode",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "license": "MIT",
   "type": "module",
   "description": "在 DSH 中用群聊式频道和任务单组织多会话协作。",

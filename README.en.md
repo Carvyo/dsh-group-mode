@@ -6,17 +6,13 @@ Organize work across DSH sessions with group-chat channels and task tickets. Eve
 
 Create a channel in a workspace, assign work to a channel lead or individual members, track subtasks and handoffs, and collect results and files in the channel. Each member has a separate DSH session with its own model, reasoning level, and workspace permissions.
 
-[Changelog (Chinese)](./CHANGELOG.md) · [Release notes](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3)
+[Download 0.3.4](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.4/dsh-group-mode-0.3.4.tgz) · [Changelog (Chinese)](./CHANGELOG.md)
 
 ## Installation and upgrades
 
-Version `0.3.3` supports DSH `0.2.2-rc.5`. A fresh installation and an in-place upgrade from the GitHub `rc.17` preview were tested on Windows with DSH Web.
+Version `0.3.4` targets DSH `0.2.2-rc.5`. Install the supplied `dsh-group-mode-0.3.4.tgz` over the existing `dsh-group-mode` package in **Plugins → Add plugin → Install third-party plugin**. Do not uninstall or mix this package with `@local/dsh-group-mode`.
 
-1. [Download dsh-group-mode-0.3.3.tgz](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.3/dsh-group-mode-0.3.3.tgz).
-2. In DSH, open **Plugins → Add plugin → Install third-party plugin**. Enter the absolute path to the downloaded file in **Package name or address**. Restart DSH after installation.
-3. In the sidebar, open **New session** and choose the group option (**新建小组**).
-
-To upgrade the GitHub version, install the archive over the existing installation and restart DSH. If you installed the @local/dsh-group-mode test build, use a local upgrade package with the same package name.
+After running work finishes, fully quit and restart the DSH host once. Reloading the browser does not refresh already-running agents. Reopen the same channel and ask the same temporary member to call `pwsh` with `Get-Location` on Windows. Check the actual tool result. The session and its permissions are retained; do not recreate members or raise permissions.
 
 ## Create a group
 

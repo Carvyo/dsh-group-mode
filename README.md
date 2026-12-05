@@ -4,7 +4,7 @@
 
 在 DSH 中用群聊式频道和任务单组织多会话协作。哪怕只有一个大致目标，也可以直接「许愿」，让组长拆成任务、安排成员执行，再把结果汇总给你。
 
-`0.3.3` 正式版· 适配 DSH `0.2.2-rc.5` · 已在 Windows 上的 DSH Web 验证 · MIT
+`0.3.4` · 适配 DSH `0.2.2-rc.5` · MIT
 
 ![小组频道：左侧频道与本频道成员，中间任务时间线，下方进行中的任务卡](./docs/preview.png)
 
@@ -12,19 +12,13 @@
 
 小组模式适合需要多轮派工、交接和人工判断的工作。**频道**负责保存需求、任务进展和交付，成员各自在独立的 DSH 会话里执行。你可以在频道里回答成员的问题、把受阻任务移交给别人，也可以打开成员单聊补充背景。
 
-[更新日志](./CHANGELOG.md) · [本版发布说明](https://github.com/Carvyo/dsh-group-mode/releases/tag/v0.3.3)
+[下载 0.3.4 安装包](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.4/dsh-group-mode-0.3.4.tgz) · [更新日志](./CHANGELOG.md)
 
 ## 安装与升级
 
-1. [下载 dsh-group-mode-0.3.3.tgz](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.3/dsh-group-mode-0.3.3.tgz)。
-2. 打开 DSH 的「插件 → 添加插件 → 安装第三方插件」，把 tgz 的本机绝对路径填进「包名或地址」。
-3. 安装后重启 DSH。已安装 GitHub 公开版的用户可用同样步骤原地升级。若之前安装的是 @local/dsh-group-mode，请继续使用同包名的本地包。
-
-用命令行启动 Web 版时，也可以直接装：
-
-```powershell
-dsh plugin --profile web add .\dsh-group-mode-0.3.3.tgz
-```
+1. 确认已装插件的包名为 `dsh-group-mode`。无需卸载，在「插件 → 添加插件 → 安装第三方插件」选择本次提供的 `dsh-group-mode-0.3.4.tgz`。`@local/dsh-group-mode` 是另一包名，不应混装。
+2. 待频道任务、私聊和后台作业结束后，**完全退出 DSH，再启动一次**（Web 命令行部署重启宿主进程）。仅刷新页面或关闭浏览器标签不能更新已运行成员的工具集。
+3. 打开原频道，点名原临时成员实际调用 `pwsh` 执行 `Get-Location`；在成员会话查看工具调用和结果。无需新建频道或成员，也无需调整权限。出现工具卡但报告沙箱或文件访问错误，与缺少工具不同；保留原权限并检查错误原因。
 
 > 清单里的 `engines.dsh` 精确锁定 `0.2.2-rc.5`，其他版本会被拒绝安装。这是刻意的，原因见[兼容性](#兼容性)。
 
@@ -118,7 +112,7 @@ dsh plugin --profile web add .\dsh-group-mode-0.3.3.tgz
 
 此版本只声明支持 `0.2.2-rc.5`。插件通过 DSH 的 Agent 事件跟踪会话轮次和接收队列，宿主升级后需要重新验证这些行为。升级前请查看本仓库的发行说明。 [DSH Agent 接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/core/agent/README.zh.md)
 
-**本次验证**覆盖了公开包的全新安装、从 GitHub 预览版 `rc.17` 原地升级、重启后保留任务历史，以及 100 位成员时的设置界面、窄窗和规则保存。测试环境是 Windows 上的隔离 DSH Web，模型调用使用本地模拟模型。
+**0.3.4 升级验证：** 在 Windows 上分别从 `0.3.3` 和 `0.3.4-rc.1` 原位升级，重启后核对了原频道、成员会话、历史任务和权限。在原权限允许执行命令的样本中，同一位旧临时成员实际调用 PowerShell 成功。
 
 ## 源码
 

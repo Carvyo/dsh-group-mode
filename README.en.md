@@ -10,7 +10,16 @@ Create a channel in a workspace, assign work to a channel lead or individual mem
 
 ## Installation and upgrades
 
-Version `0.3.5` targets DSH `0.2.2-rc.5`. Install the supplied `dsh-group-mode-0.3.5.tgz` over the existing `dsh-group-mode` package in **Plugins → Add plugin → Install third-party plugin**. Do not uninstall or mix this package with `@local/dsh-group-mode`.
+Version `0.3.5` targets DSH `0.2.2-rc.5`. Open **Plugins → Add plugin → Install third-party plugin** and choose one source. Install over the existing `dsh-group-mode` package; `@local/dsh-group-mode` is a different package.
+
+- **[npm](https://www.npmjs.com/package/dsh-group-mode):** Enter `dsh-group-mode` in **Package name or address** for the latest version published on npm, or `dsh-group-mode@0.3.5` once that version is listed. If it is not yet available from your registry, use the GitHub download instead.
+- **GitHub:** Download `dsh-group-mode-0.3.5.tgz` above and enter its absolute local path in the same field.
+
+For a command-line DSH Web deployment, install the npm package into the `web` profile with the DSH CLI rather than running `npm install` in a project directory:
+
+```sh
+dsh plugin --profile web add dsh-group-mode@0.3.5
+```
 
 After running work finishes, fully quit and restart the DSH host once. Reloading the browser does not refresh already-running agents. Reopen your existing channel to continue with its members and history. To try the new controls, open the role or session selector when creating a group, or add an existing session in channel settings.
 

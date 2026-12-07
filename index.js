@@ -9,7 +9,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   ChannelStore, activeMembers, advanceTaskTrees, authorOf, channelUploads, continuousRulesVersion, fileReferences, inferResultFile, instructions, makeChannel, matchesChannelDraft,
   message, mode, newSessionId, originalRequest, post, registerTreePlan, resultFileReferences, rosterName, sameFiles,
-  structuralTask, task, text, treeTask, validChannelId, validateResultFiles,
+  ownsMemberSession, sourceIntent, structuralTask, task, text, treeTask, validChannelId, validateResultFiles,
 } from './channel.js'
 
 const noticeKind = 'group-channel-task'
@@ -1127,6 +1127,7 @@ export class GroupModeService extends Service {
     this.running = new Map()
     this.identities = new Map()
     this.routes = new Map()
+    this.linkingSessions = new Map()
     this.pendingForks = new Map()
     this.pendingExecutionOptions = new Map()
     this.appliedExecutionTurns = new Map()
@@ -1156,7 +1157,7 @@ export class GroupModeService extends Service {
       name: 'group-channel:member-identity', order: 700, interpolate: false,
       text: ({ agent }) => {
         const identity = this.identities.get(agent?.id)
-        return !this.closed && identity && identity.agent === agent ? identity.text() : ''
+        return !this.closed && identity && identity.agent === agent && this.liveMemberRoute(agent.id, identity.channelId, identity.memberId) ? identity.text() : ''
       },
     })
     ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
@@ -1177,7 +1178,7 @@ export class GroupModeService extends Service {
       const route = this.routes.get(agent.id)
       const handoffWake = admitted.some(input => isChannelContext(input.source) && input.source.stage === 'handoff')
       const hasInput = admitted.some(input => input.source.kind === leaderNoticeKind || !isRuntimeInput(input))
-      if (this.closed || !route?.memberId || route.removed || !handoffWake && (!hasInput || hasSystemHead(agent.session))) {
+      if (this.closed || !route?.memberId || !this.liveMemberRoute(agent.id, route.channelId, route.memberId) || !handoffWake && (!hasInput || hasSystemHead(agent.session))) {
         return settingUp ? { ...decision, messages: admitted } : decision
       }
       const channel = await this.store.read(route.cwd, route.channelId)
@@ -1191,7 +1192,7 @@ export class GroupModeService extends Service {
       // 宿主接纳步骤消息时会先写受保护的系统头。此处只提供正文；
       // 投递标记等这些稳定 ID 实际落盘后再更新。
       const { inputs } = await this.pendingMemberContexts(channel, member, agent.session)
-      if (this.closed || this.agents.get(agent.id) !== agent || this.routes.get(agent.id)?.removed) {
+      if (this.closed || this.agents.get(agent.id) !== agent || !this.liveMemberRoute(agent.id, route.channelId, route.memberId)) {
         return { ...decision, messages: admitted }
       }
       const claimedIds = new Set(admitted.map(input => input.id))
@@ -1306,19 +1307,19 @@ export class GroupModeService extends Service {
 
   async adopt(agent) {
     if (this.identities.has(agent.id)) return
-    return this.once(`identity:${agent.id}`, async () => {
+    return this.once(`identity:${agent.id}:${this.routes.get(agent.id)?.memberId}`, async () => {
       const route = this.routes.get(agent.id)
       if (!route?.memberId || route.removed || this.closed || this.identities.has(agent.id)) return
       const channel = await this.store.read(route.cwd, route.channelId)
       const member = activeMembers(channel).find(row => row.sessionId === agent.id && row.id === route.memberId)
-      if (!member || this.routes.get(agent.id)?.removed || this.closed || this.identities.has(agent.id) || this.agents.get(agent.id) !== agent) return
+      if (!member || !this.liveMemberRoute(agent.id, route.channelId, route.memberId) || this.closed || this.identities.has(agent.id) || this.agents.get(agent.id) !== agent) return
       this.assertSession(agent, member.sessionId, route.cwd, member.preset ?? 'group-member')
       const workspace = this.workspaceFor(channel.sessionId)
       // Creation announces the agent before attaching its workspace. Provision
       // calls adopt again after the attachment is durable.
       if (!workspace.sessionIds.includes(agent.id)) return
       if (workspace.path !== route.cwd || this.workspaceFor(agent.id).id !== workspace.id) throw new Error('成员会话未绑定到频道工作区')
-      const identity = { agent, name: member.name,
+      const identity = { agent, channelId: channel.id, memberId: member.id, name: member.name,
         text: () => `你是「${channel.name}」频道里的「${identity.name}」。在单聊中直接回复用户。收到频道通知时，逐项用通知里的 task_id 调用 channel_read。交付、提问和派工都要传该任务的 task_id。一轮有多个通知时请分别处理。私聊内容和普通回复留在单聊。${channel.rulesVersion === continuousRulesVersion ? '\n仅在收到双人讨论任务时使用本讨论的交办与双方发言。逐棒用 channel_result 提交，A 在第五棒向组长交付总结。组长汇报结论时不要公开讨论逐字记录。' : ''}`,
       }
       this.identities.set(agent.id, identity)
@@ -1347,10 +1348,11 @@ export class GroupModeService extends Service {
     if (presetOf(this.agentPresets, agent) !== preset) throw new Error(`会话 ${sessionId} 的角色与频道配置不匹配`)
   }
 
-  routeChannel(cwd, state) {
-    const channelRoute = { cwd, channelId: state.id, rulesVersion: state.rulesVersion }
-    const routes = [[state.sessionId, channelRoute], ...state.members.map(member => [member.sessionId, {
-      ...channelRoute, memberId: member.id, removed: Boolean(member.removedAt),
+  routeChannel(cwd, state, { restoreLinks = false, linkedMemberId } = {}) {
+    const channelRoute = { cwd, channelId: state.id, anchorId: state.sessionId, rulesVersion: state.rulesVersion, creating: state.creationPending === true }
+    const routes = [[state.sessionId, channelRoute], ...state.members.filter(member => !state.creationPending && ownsMemberSession(member)
+      && (!member.linked || restoreLinks || member.id === linkedMemberId)).map(member => [member.sessionId, {
+      ...channelRoute, memberId: member.id, linked: member.linked === true, removed: Boolean(member.removedAt),
     }])]
     for (const [id, route] of routes) {
       const old = this.routes.get(id)
@@ -1359,6 +1361,79 @@ export class GroupModeService extends Service {
     for (const [id, route] of routes) {
       this.routes.set(id, route)
     }
+  }
+
+  // Route maps are just a cache: a channel may have failed cold recovery, or
+  // a member fork may have reserved a destination without publishing its Agent.
+  async assertUnclaimedSession(cwd, sessionId) {
+    let files
+    try { files = await readdir(join(cwd, '.dsh-group', 'channels')) } catch (error) { if (error.code === 'ENOENT') return; throw error }
+    for (const file of files) {
+      const id = file.slice(0, -5)
+      if (!file.endsWith('.json') || !validChannelId(id)) continue
+      const channel = await this.store.read(cwd, id)
+      if (channel.sessionId === sessionId || channel.members.some(m => m.sessionId === sessionId && ownsMemberSession(m) && !(m.linked && channel.creationPending))
+        || channel.memberForks.some(f => f.sessionId === sessionId)) throw new Error('该会话已是频道、频道成员或预留的成员副本')
+    }
+  }
+
+  async prepareLink(cwd, anchor, sessionId, guard) {
+    const workspaceId = this.workspaceFor(anchor.id).id
+    const checkPlacement = () => {
+      guard()
+      if (sessionId === anchor.id || this.routes.has(sessionId) || this.pendingForks.has(sessionId)) throw new Error('该会话已被频道占用')
+      if (this.workspaceRegistry.archivedSessionIds.includes(sessionId) || this.workspaceRegistry.archivedSessionIds.includes(anchor.id)) throw new Error('已归档的会话或频道不能添加成员')
+      if (this.workspaceFor(sessionId).id !== workspaceId) throw new Error('请选择频道所在工作区的普通会话')
+    }
+    checkPlacement()
+    await this.assertUnclaimedSession(cwd, sessionId)
+    checkPlacement()
+    const agent = await this.resolve(sessionId)
+    const preset = presetOf(this.agentPresets, agent)
+    const validate = () => {
+      checkPlacement()
+      if (agent.session.header.origin === 'subagent' || !preset || preset === 'group-channel') throw new Error('请选择普通工作区会话，而不是子智能体或频道锚点')
+      this.assertSession(agent, sessionId, cwd, preset)
+      const boundary = this.agents.turnBoundaryOf(agent.session)
+      if (boundary.lastTurn === 0) throw new Error('空白会话可能被宿主复用，请先在原会话完成一轮对话')
+      if (agent.status !== 'idle' || boundary.openTurnStartSeq != null || agent.inbox.hasPending) throw new Error('请等待来源会话和排队消息处理完毕后再加入')
+    }
+    validate()
+    const selection = agent.model.current() ?? this.ctx.agentDefaultModel.currentSelection()
+    return { agent, validate, title: this.sessionTitle?.get(agent.session)?.title || '工作区会话',
+      member: { id: randomUUID(), sessionId, linked: true, ready: true, preset,
+        provider: selection?.provider, model: selection?.model, reasoningEffort: selection?.reasoningEffort,
+        permissionPreset: this.permissionPresets.current(agent.session) } }
+  }
+
+  async linkMember(cwd, channelId, anchor, args, guard) {
+    const sessionId = text(args.sourceSessionId, '来源会话', 256)
+    const requestedName = args.name == null || args.name === '' ? undefined : text(args.name, '成员名', 256)
+    if (this.linkingSessions.has(sessionId)) throw new Error('该会话正在加入频道，请勿重复提交')
+    this.linkingSessions.set(sessionId, channelId)
+    try {
+      const { agent, member, title, validate } = await this.prepareLink(cwd, anchor, sessionId, guard)
+      const memberId = member.id
+      const state = await this.store.update(cwd, channelId, channel => {
+        validate()
+        if (channel.sessionId !== anchor.id || channel.members.some(m => m.sessionId === sessionId && ownsMemberSession(m))) throw new Error('频道或成员归属已改变')
+        const name = rosterName(channel, requestedName ?? title.slice(0, 240), { useSuffix: !requestedName })
+        channel.members.push({ ...member, name })
+      }, false, validate)
+      this.routeChannel(cwd, state, { linkedMemberId: memberId })
+      await this.adopt(agent)
+      this.schedule(cwd, state, memberId)
+    } finally { this.linkingSessions.delete(sessionId) }
+  }
+
+  liveMemberRoute(sessionId, channelId, memberId) {
+    const route = this.routes.get(sessionId)
+    if (!route || route.removed || route.channelId !== channelId || route.memberId !== memberId) return false
+    if (!route.linked) return true
+    const archived = this.workspaceRegistry.archivedSessionIds
+    const owners = this.workspaceRegistry.list().filter(workspace => workspace.sessionIds.includes(sessionId))
+    return !archived.includes(sessionId) && !archived.includes(route.anchorId)
+      && owners.length === 1 && owners[0].path === route.cwd && owners[0].sessionIds.includes(route.anchorId)
   }
 
   async flush(session) {
@@ -1548,6 +1623,26 @@ export class GroupModeService extends Service {
       fork = state.memberForks.find(item => item.id === fork.id)
       if (!fork) return true
     }
+    const agent = await this.materializeFork(cwd, workspace, fork, guard)
+    const { id: memberId, sessionId, sourceSessionId, requestedName, timing, cut } = fork
+    const member = {
+      id: memberId, sessionId, name: cut.name, preset: cut.preset, ready: true,
+      provider: cut.selection?.provider, model: cut.selection?.model,
+      fork: { sourceSessionId, requestedName, timing: fork.requestedTiming ?? timing },
+    }
+    if (cut.channelHistory?.count && !agent.session.surface.nodes.length) member.fork.pendingChannelHistory = cut.channelHistory
+    state = await this.store.update(cwd, id, channel => {
+      channel.members.push(member)
+      channel.memberForks = channel.memberForks.filter(item => item.id !== memberId)
+    }, false, guard)
+    this.routeChannel(cwd, state)
+    await this.ensureMemberExecutionBaseline(cwd, id, memberId, agent)
+    await this.adopt(agent)
+    this.schedule(cwd, state)
+    return true
+  }
+
+  async materializeFork(cwd, workspace, fork, guard) {
     let agent
     try { agent = await this.resolve(fork.sessionId) } catch (error) {
       if (error.code !== 'session/not-found') throw error
@@ -1569,22 +1664,7 @@ export class GroupModeService extends Service {
         || this.workspaceRegistry.list().some(item => item.sessionIds.includes(agent.id))) throw new Error('成员副本的工作区已改变')
       await workspace.attachSession(agent.id)
     }
-    const { id: memberId, sessionId, sourceSessionId, requestedName, timing, cut } = fork
-    const member = {
-      id: memberId, sessionId, name: cut.name, preset: cut.preset, ready: true,
-      provider: cut.selection?.provider, model: cut.selection?.model,
-      fork: { sourceSessionId, requestedName, timing: fork.requestedTiming ?? timing },
-    }
-    if (cut.channelHistory?.count && !agent.session.surface.nodes.length) member.fork.pendingChannelHistory = cut.channelHistory
-    state = await this.store.update(cwd, id, channel => {
-      channel.members.push(member)
-      channel.memberForks = channel.memberForks.filter(item => item.id !== memberId)
-    }, false, guard)
-    this.routeChannel(cwd, state)
-    await this.ensureMemberExecutionBaseline(cwd, id, memberId, agent)
-    await this.adopt(agent)
-    this.schedule(cwd, state)
-    return true
+    return agent
   }
 
   watchFork(cwd, channelId, fork) {
@@ -1626,12 +1706,74 @@ export class GroupModeService extends Service {
     }
   }
 
+  async createRoster(cwd, id, anchor, args, signal, guard) {
+    const held = [], checks = []
+    const check = () => { guard(); for (const validate of checks) validate() }
+    try {
+      const state = await this.store.update(cwd, id, async channel => {
+        guard()
+        const old = this.routes.get(anchor.id)
+        if (old && (old.channelId !== id || old.cwd !== cwd || old.memberId)) throw new Error('频道会话已被使用')
+        if (channel) {
+          if (channel.sessionId !== anchor.id || !matchesChannelDraft(channel, args)) throw new Error('频道标识已被不同的频道或配置使用')
+          return false // A retry uses the original persisted IDs and cuts, never the source's current head.
+        }
+        if (!Array.isArray(args.members) || !args.members.length) throw new Error('至少选择一位成员')
+        const intents = args.members.map(sourceIntent), prepared = [], sources = new Set()
+        for (const intent of intents) {
+          if (!intent) continue
+          const sid = intent.sourceSessionId
+          if (sid === anchor.id || sources.has(sid)) throw new Error('不能选择本频道锚点或重复选择同一来源会话')
+          sources.add(sid)
+          if (intent.kind === 'link') {
+            if (this.linkingSessions.has(sid)) throw new Error('该会话正在加入其他频道')
+            this.linkingSessions.set(sid, id); held.push(sid)
+          }
+        }
+        for (const [i, intent] of intents.entries()) {
+          if (!intent) continue
+          if (intent.kind === 'link') {
+            prepared[i] = await this.prepareLink(cwd, anchor, intent.sourceSessionId, guard)
+            checks.push(prepared[i].validate)
+          } else {
+            const sid = intent.sourceSessionId, workspaceId = this.workspaceFor(sid).id
+            const placement = () => {
+              if (this.workspaceRegistry.archivedSessionIds.includes(sid) || this.workspaceFor(sid).id !== workspaceId) throw new Error('来源会话已归档或离开原工作区')
+            }
+            placement(); checks.push(placement)
+            const fork = { sourceSessionId: sid, timing: 'now', requestedName: intent.name ?? undefined }
+            const cut = await this.captureMemberFork(fork)
+            if (!cut) throw new Error('来源会话没有稳定的分叉边界')
+            prepared[i] = { title: cut.sourceTitle, member: { id: randomUUID(), sessionId: newSessionId(), preset: cut.preset,
+              provider: cut.selection?.provider, model: cut.selection?.model, ready: false, fork, creationCut: cut } }
+          }
+        }
+        const draft = makeChannel(id, { ...args, cwd }, prepared)
+        for (const [i, member] of draft.members.entries()) {
+          const preset = await this.agentPresets.resolve(member.preset ?? 'group-member')
+          if (preset.broken) throw new Error(`「${member.name}」的角色不可用：${preset.broken}`)
+          if (!intents[i] && member.provider) await this.validateModelSelection(member.provider, member.model, member.reasoningEffort, signal)
+          if (member.permissionPreset) this.permissionPresets.resolve(member.permissionPreset)
+        }
+        if (intents.some(Boolean)) draft.creationPending = true
+        return draft
+      }, true, check)
+      await this.provision(cwd, id)
+      this.readyChannels.add(state.sessionId)
+      this.schedule(cwd, await this.store.read(cwd, id))
+    } finally { for (const sid of held) this.linkingSessions.delete(sid) }
+  }
+
   async syncMemberTitle(cwd, id, memberId) {
     await this.store.update(cwd, id, async channel => {
       const member = activeMembers(channel).find(item => item.id === memberId)
       if (!member?.titlePending) return false
       const identity = this.identities.get(member.sessionId)
-      if (identity) identity.name = member.name
+      if (identity?.memberId === member.id) identity.name = member.name
+      if (member.linked) {
+        delete member.titlePending // The display alias belongs to the channel, not the source session.
+        return
+      }
       const agent = await this.resolve(member.sessionId)
       this.assertSession(agent, member.sessionId, cwd, member.preset ?? 'group-member')
       if (this.workspaceFor(agent.id).id !== this.workspaceFor(channel.sessionId).id) throw new Error('成员工作区已改变')
@@ -1657,36 +1799,15 @@ export class GroupModeService extends Service {
     if (args.op === 'create') {
       const id = text(args.id, '频道标识', 80)
       if (agent.id !== args.sessionId) throw new Error('频道锚点与调用者不匹配')
-      const state = await this.store.update(cwd, id, async channel => {
-        guard()
-        const old = this.routes.get(agent.id)
-        if (old && (old.channelId !== id || old.cwd !== cwd || old.memberId)) throw new Error('频道会话已被使用')
-        if (!channel) {
-          const draft = makeChannel(id, { ...args, cwd })
-          for (const member of draft.members) {
-            const preset = await this.agentPresets.resolve(member.preset ?? 'group-member')
-            if (preset.broken) throw new Error(`「${member.name}」的角色不可用：${preset.broken}`)
-            if (member.provider) await this.validateModelSelection(member.provider, member.model, member.reasoningEffort, signal)
-            if (member.permissionPreset) this.permissionPresets.resolve(member.permissionPreset)
-          }
-          return draft
-        }
-        if (channel.sessionId !== agent.id || !matchesChannelDraft(channel, args)) {
-          throw new Error('频道标识已被不同的频道或配置使用')
-        }
-        return false
-      }, true, guard)
-      this.routeChannel(cwd, state)
-      await this.provision(cwd, id)
-      this.readyChannels.add(state.sessionId)
-      this.schedule(cwd, await this.store.read(cwd, id))
-      return
+      return this.createRoster(cwd, id, agent, args, signal, guard)
     }
     const route = this.routes.get(agent.id)
     if (!route || route.memberId) throw new Error('请在频道中操作')
+    if (route.creating) throw new Error('频道成员尚在准备中，请使用原建组请求重试')
     const id = route.channelId
     if (args.channelId !== undefined && args.channelId !== id) throw new Error('所选频道与操作会话不匹配')
     if (cwd !== route.cwd) throw new Error('频道工作区已改变')
+    if (args.op === 'member-link') return this.linkMember(cwd, id, agent, args, guard)
     const uploads = channelUploads(id, attachments)
     if (uploads.length) await this.store.assertUploadChannel(cwd, id)
     const cancelled = []
@@ -1734,6 +1855,7 @@ export class GroupModeService extends Service {
           if (channel.rulesVersion !== continuousRulesVersion) throw new Error('当前频道规则不支持成员执行选项')
           const member = activeMembers(channel).find(item => item.id === args.memberId)
           if (!member) throw new Error('成员已移除')
+          if (member.linked) throw new Error('直接加入的成员沿用原会话设置，请在原会话调整模型和权限')
           const fields = ['provider', 'model', 'reasoningEffort', 'permissionPreset']
           if (!fields.some(field => Object.hasOwn(args, field))) throw new Error('请至少提供一项执行选项')
           if (Object.hasOwn(args, 'provider') !== Object.hasOwn(args, 'model')) throw new Error('provider 和 model 必须同时设置或清空')
@@ -2032,7 +2154,23 @@ export class GroupModeService extends Service {
     if (args.op === 'remove-member') {
       this.routeChannel(cwd, state)
       const member = state.members.find(item => item.id === args.memberId)
-      if (member) this.identities.delete(member.sessionId)
+      if (member && this.identities.get(member.sessionId)?.memberId === member.id) this.identities.delete(member.sessionId)
+      if (member?.linked && this.routes.get(member.sessionId)?.memberId === member.id) {
+        this.routes.delete(member.sessionId)
+        const live = this.agents.get(member.sessionId)
+        if (live) {
+          let changed = false
+          for (const input of pendingInputs(live)) {
+            if (input.source.channelId !== id) continue
+            if (input.source.kind === noticeKind && input.source.memberId === member.id
+              || input.source.kind === leaderNoticeKind
+              || isChannelContext(input.source) && input.source.memberId === member.id) {
+              changed = live.inbox.remove(input.id) || changed
+            }
+          }
+          if (changed) await this.flush(live.session)
+        }
+      }
     }
     if (args.op === 'rename-member') await this.syncMemberTitle(cwd, id, args.memberId)
     await this.clearCancelledNotices(cancelled)
@@ -2072,14 +2210,16 @@ export class GroupModeService extends Service {
     await Promise.all([...changedSessions].map(session => this.flush(session)))
   }
 
-  provision(cwd, id) {
+  provision(cwd, id, restoreLinks = false) {
     return this.once(`setup:${cwd}:${id}`, async () => {
       const state = await this.store.read(cwd, id)
       const workspace = this.workspaceFor(state.sessionId)
       if (workspace.path !== cwd) throw new Error('频道锚点与工作区不匹配')
       const anchor = await this.resolve(state.sessionId)
       this.assertSession(anchor, state.sessionId, cwd, 'group-channel')
-      this.routeChannel(cwd, state)
+      // Cold recovery restores leases; normal channel refreshes must not revive a
+      // removed link from an older state snapshot.
+      this.routeChannel(cwd, state, { restoreLinks })
       const titles = this.sessionTitle
       await this.reserveSession(anchor)
       if (!state.anchorReady) {
@@ -2091,6 +2231,33 @@ export class GroupModeService extends Service {
       }
       for (const member of activeMembers(state)) {
         const preset = member.preset ?? 'group-member'
+        if (member.linked) {
+          // Never provision, reserve, attach, retitle or configure a borrowed session.
+          if (this.liveMemberRoute(member.sessionId, id, member.id)) {
+            try { await this.adopt(await this.resolve(member.sessionId)) } catch (error) { report(error) }
+          }
+          continue
+        }
+        // A planned fork must always use its frozen prefix and verify its lineage,
+        // including recovery after the Agent was created but before it was marked ready.
+        if (member.creationCut) {
+          if (!state.creationPending || member.ready || !member.fork) throw new Error('建组副本计划不匹配')
+          const guard = () => {
+            if (this.closed || this.workspaceFor(anchor.id).id !== workspace.id) throw new Error('频道工作区已改变')
+          }
+          const cut = member.creationCut
+          const forked = await this.materializeFork(cwd, workspace, { ...member.fork, sessionId: member.sessionId, cut }, guard)
+          await this.ensureMemberExecutionBaseline(cwd, id, member.id, forked)
+          await this.store.update(cwd, id, channel => {
+            const row = channel.members.find(m => m.id === member.id)
+            if (!row || row.sessionId !== forked.id || !row.creationCut) throw new Error('建组副本计划已改变')
+            if (cut.channelHistory?.count && !forked.session.surface.nodes.length) row.fork.pendingChannelHistory = cut.channelHistory
+            row.ready = true
+            delete row.creationCut
+          }, false, guard)
+          continue
+        }
+        if (member.fork && !member.ready) throw new Error('缺少建组副本的分叉边界')
         let agent
         try { agent = await this.resolve(member.sessionId) } catch (error) {
           if (member.ready || error.code !== 'session/not-found') throw error
@@ -2130,7 +2297,44 @@ export class GroupModeService extends Service {
         this.cachePendingExecutionOptions(cwd, id, await this.store.read(cwd, id), member.id)
         if (agent.status === 'idle') await this.applyPendingExecutionOptions(agent)
       }
+      if (state.creationPending) await this.activateCreation(cwd, id, anchor, workspace)
     })
+  }
+
+  // A staged channel owns its generated IDs, but does not own or route a borrowed
+  // session until every member is provisioned. Reacquire claims on restart; never
+  // steal a source that moved or joined another channel while a draft was stalled.
+  async activateCreation(cwd, id, anchor, workspace) {
+    const held = [], checks = [], agents = []
+    const guard = () => {
+      if (this.closed || this.workspaceRegistry.archivedSessionIds.includes(anchor.id) || this.workspaceFor(anchor.id).id !== workspace.id) throw new Error('频道工作区已改变或锚点已归档')
+      this.assertSession(anchor, anchor.id, cwd, 'group-channel')
+    }
+    try {
+      const state = await this.store.update(cwd, id, async channel => {
+        if (!channel.creationPending || channel.sessionId !== anchor.id || !channel.anchorReady || channel.members.some(m => !m.ready || m.removedAt || m.creationCut)) throw new Error('建组成员尚未全部就绪')
+        for (const member of channel.members) {
+          if (!member.linked) continue
+          const sid = member.sessionId, owner = this.linkingSessions.get(sid)
+          if (owner !== undefined && owner !== id) throw new Error('来源会话正在加入其他频道')
+          if (owner === undefined) { this.linkingSessions.set(sid, id); held.push(sid) }
+          const source = await this.prepareLink(cwd, anchor, sid, guard)
+          if (source.member.preset !== member.preset) throw new Error('来源会话角色已改变')
+          Object.assign(member, { provider: source.member.provider, model: source.member.model,
+            reasoningEffort: source.member.reasoningEffort, permissionPreset: source.member.permissionPreset })
+          checks.push(source.validate)
+        }
+        for (const member of channel.members) {
+          const agent = await this.resolve(member.sessionId)
+          this.assertSession(agent, member.sessionId, cwd, member.preset ?? 'group-member')
+          if (this.workspaceFor(agent.id).id !== workspace.id) throw new Error('成员不在频道工作区')
+          agents.push(agent)
+        }
+        delete channel.creationPending
+      }, false, () => { guard(); for (const check of checks) check() })
+      this.routeChannel(cwd, state, { restoreLinks: true })
+      for (const agent of agents) await this.adopt(agent)
+    } finally { for (const sid of held) this.linkingSessions.delete(sid) }
   }
 
   async ensureMemberExecutionBaseline(cwd, id, memberId, agent) {
@@ -2259,16 +2463,17 @@ export class GroupModeService extends Service {
       const id = file.replace(/\.json$/, '')
       if (!file.endsWith('.json') || !validChannelId(id) || this.closed) continue
       try {
-        await this.provision(cwd, id)
+        await this.provision(cwd, id, true)
         const state = await this.store.update(cwd, id, advanceTaskTrees)
         for (const member of state.members) {
           if (member.titlePending && !member.removedAt) await this.syncMemberTitle(cwd, id, member.id)
         }
         const leader = activeMembers(state).find(member => member.id === state.leaderId)
-        if (leader && state.leaderNotices?.some(notice => ['queued', 'delivering', 'delivered'].includes(notice.status))) {
+        if (leader && (!leader.linked || this.liveMemberRoute(leader.sessionId, id, leader.id)) && state.leaderNotices?.some(notice => ['queued', 'delivering', 'delivered'].includes(notice.status))) {
           await this.recoverLeaderNotices(cwd, id, leader)
         }
         for (const member of state.members) {
+          if (member.linked && !this.liveMemberRoute(member.sessionId, id, member.id)) continue
           if (state.tasks.some(t => t.memberId === member.id)) await this.recoverMember(cwd, id, member)
         }
         for (const fork of state.memberForks) this.watchFork(cwd, id, fork)
@@ -2351,7 +2556,7 @@ export class GroupModeService extends Service {
     })
     if (!member.removedAt) await this.wakePending(agent)
     // Reconciliation may have removed the only notice from a still-blank session.
-    if (!member.removedAt && this.agents.turnBoundaryOf(agent.session).lastTurn === 0) await this.reserveSession(agent)
+    if (!member.linked && !member.removedAt && this.agents.turnBoundaryOf(agent.session).lastTurn === 0) await this.reserveSession(agent)
   }
 
   async recoverLeaderNotices(cwd, channelId, member) {
@@ -2392,10 +2597,10 @@ export class GroupModeService extends Service {
   async wakePending(agent) {
     if (this.closed || agent.status !== 'idle' || this.agents.get(agent.id) !== agent) return
     const route = this.routes.get(agent.id)
-    if (!route?.memberId || route.removed) return
+    if (!route?.memberId || !this.liveMemberRoute(agent.id, route.channelId, route.memberId)) return
     const channel = await this.store.read(route.cwd, route.channelId)
     const member = activeMembers(channel).find(candidate => candidate.id === route.memberId && candidate.sessionId === agent.id)
-    if (!member || this.closed || this.agents.get(agent.id) !== agent || agent.status !== 'idle') return
+    if (!member || this.closed || !this.liveMemberRoute(agent.id, route.channelId, route.memberId) || this.agents.get(agent.id) !== agent || agent.status !== 'idle') return
     if (!pendingInputs(agent).some(input => {
       const ref = this.notices.get(input.id)
       const row = channel.tasks.find(task => task.id === ref?.taskId)
@@ -2411,7 +2616,7 @@ export class GroupModeService extends Service {
     const continuous = channel.rulesVersion === continuousRulesVersion
     if (continuous && !this.readyChannels.has(channel.sessionId)) return
     for (const member of activeMembers(channel)) {
-      if (!member.ready || (memberId && member.id !== memberId)) continue
+      if (!member.ready || (memberId && member.id !== memberId) || (member.linked && !this.liveMemberRoute(member.sessionId, channel.id, member.id))) continue
       const queued = channel.tasks.some(t => t.memberId === member.id && t.status === 'queued')
       const pendingContext = channel.pendingMemberMessages?.some(item => item.memberId === member.id)
         || continuous && channel.pendingDiscussionContexts.some(item => item.memberId === member.id)
@@ -2453,7 +2658,7 @@ export class GroupModeService extends Service {
     let sent
     await this.store.update(cwd, id, async channel => {
       const submission = pendingHandoffs(channel, member.id)[0]
-      if (!submission || agent.status !== 'idle' || hasSystemHead(agent.session) || this.closed || this.agents.get(agent.id) !== agent) return false
+      if (!submission || !this.liveMemberRoute(agent.id, id, member.id) || agent.status !== 'idle' || hasSystemHead(agent.session) || this.closed || this.agents.get(agent.id) !== agent) return false
       sent = submission.handoff.id
       if (pendingInputs(agent).some(input => input.id === sent)) wake(agent)
       else agent.followup(handoffMessage(channel, submission, member))
@@ -2517,9 +2722,9 @@ export class GroupModeService extends Service {
 
   async syncChannelContexts(channel, member, agent) {
     const currentMember = activeMembers(channel).find(item => item.id === member.id && item.sessionId === agent.id)
-    if (!currentMember || agent.status !== 'idle' || this.closed || this.agents.get(agent.id) !== agent || !hasSystemHead(agent.session)) return false
+    if (!currentMember || !this.liveMemberRoute(agent.id, channel.id, member.id) || agent.status !== 'idle' || this.closed || this.agents.get(agent.id) !== agent || !hasSystemHead(agent.session)) return false
     const { tasks, discussions, entries, handoffs, revision, forkHistory, inputs } = await this.pendingMemberContexts(channel, currentMember, agent.session)
-    if (this.closed || this.agents.get(agent.id) !== agent || agent.status !== 'idle') return false
+    if (this.closed || this.agents.get(agent.id) !== agent || !this.liveMemberRoute(agent.id, channel.id, member.id) || agent.status !== 'idle') return false
     if (!tasks.length && !discussions.length && !entries.length && !handoffs.length && revision === undefined && !forkHistory) return false
     if (inputs.length) agent.session.append(inputs.map(input => ['user/message', input, { surfaceOp: 'append' }]))
     await this.flush(agent.session)
@@ -2555,9 +2760,9 @@ export class GroupModeService extends Service {
     try {
       await this.store.update(cwd, channelId, async channel => {
         const notice = channel.leaderNotices?.find(item => ['queued', 'delivering'].includes(item.status))
-        if (!notice || member.id !== channel.leaderId || this.closed || agent.status !== 'idle') return false
+        if (!notice || !this.liveMemberRoute(agent.id, channelId, member.id) || member.id !== channel.leaderId || this.closed || agent.status !== 'idle') return false
         const contextsSaved = await this.syncChannelContexts(channel, member, agent)
-        if (this.closed || this.agents.get(agent.id) !== agent || agent.status !== 'idle') return contextsSaved
+        if (this.closed || this.agents.get(agent.id) !== agent || !this.liveMemberRoute(agent.id, channelId, member.id) || agent.status !== 'idle') return contextsSaved
         const history = deliveryHistory(agent.session).leaderNotices.get(notice.id)
         const queued = pendingInputs(agent).find(input => input.id === notice.id && input.source.kind === leaderNoticeKind)
         if (history?.status === 'claimed' && history.logged) {
@@ -2619,7 +2824,7 @@ export class GroupModeService extends Service {
     await this.store.update(cwd, channelId, channel => {
       const row = channel.tasks.find(t => t.memberId === member.id && t.status === 'queued' && !structuralTask(t))
       const activeMember = activeMembers(channel).find(candidate => candidate.id === member.id && candidate.sessionId === member.sessionId)
-      if (!row || !activeMember || this.closed) return false
+      if (!row || !activeMember || this.closed || !this.liveMemberRoute(member.sessionId, channelId, member.id)) return false
       if (continuous && (this.agents.get(member.sessionId)?.status === 'running'
         || channel.tasks.some(t => t.memberId === member.id && t.status === 'delivering'))) return false
       const source = { kind: noticeKind, form: 'notice', channelId, memberId: member.id, sessionId: member.sessionId, taskId: row.id }
@@ -2647,7 +2852,7 @@ export class GroupModeService extends Service {
         if (this.workspaceFor(agent.id).id !== this.workspaceFor(channel.sessionId).id) throw new Error('成员工作区已改变')
         const contextsSaved = continuous && await this.syncChannelContexts(channel, member, agent)
         if (this.closed) return contextsSaved
-        if (this.agents.get(agent.id) !== agent) return contextsSaved
+        if (this.agents.get(agent.id) !== agent || !this.liveMemberRoute(agent.id, channelId, member.id)) throw new Error('成员会话已改变或归档，暂停本次投递')
         this.assertSession(agent, member.sessionId, cwd, preset)
         if (continuous && agent.status !== 'idle') {
           interruptDelivery(channel, row, '成员忙碌，等待空闲', { requeue: true })
@@ -3124,7 +3329,7 @@ export class GroupModeService extends Service {
       if (!entry.calls.has(root) || (exec.parent === undefined && entry.calls.get(root) !== name)) throw new Error('工具不属于当前执行轮次')
       this.assertSession(exec.agent, ref.sessionId, ref.cwd, ref.preset)
       const route = this.routes.get(exec.agent.id), workspace = this.workspaceFor(exec.agent.id)
-      if (route?.cwd !== ref.cwd || route.channelId !== ref.channelId || route.memberId !== ref.memberId
+      if (route?.cwd !== ref.cwd || !this.liveMemberRoute(exec.agent.id, ref.channelId, ref.memberId)
         || workspace.path !== ref.cwd || this.workspaceFor(ref.anchorId).id !== workspace.id) throw new Error('频道成员归属已改变')
     }
     guard()

@@ -530,6 +530,16 @@ window.__ModuleLoader__.load({
         margin:7px 0;padding:9px;border:1px solid var(--gc-divider);border-radius:10px;background:var(--gc-surface);
       }
       .gc-member-form label{display:flex;align-items:center;white-space:nowrap}
+      .gc-member-form .gc-draft-field{display:flex;flex-direction:column;align-items:stretch;align-self:start;gap:4px;min-width:0;white-space:normal}
+      .gc-draft-field>.gc-field-label{margin:0;font-size:12px}
+      .gc-role-note,.gc-role-guide{min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.55;color:var(--gc-ink)}
+      .gc-role-note{grid-column:1/-1;border-inline-start:3px solid var(--gc-divider);padding:2px 10px}
+      .gc-role-note p,.gc-role-guide p{margin:4px 0}
+      .gc-role-guide{margin:8px 0;padding:7px 10px;border:1px solid var(--gc-divider);border-radius:8px;background:var(--gc-surface)}
+      .gc-role-guide summary{cursor:pointer;font-weight:625;color:var(--gc-accent-text)}
+      .gc-role-guide h4{margin:12px 0 4px}.gc-role-guide dl,.gc-role-guide dd{margin:0}
+      .gc-role-guide dl>div{padding:7px 0;border-top:1px solid var(--gc-divider)}.gc-role-guide dt{font-weight:650}
+      .gc-guide-example{color:var(--gc-muted)}
       .gc-new-menu{
         position:fixed;z-index:10001;min-width:180px;padding:5px;background:var(--gc-surface);
         color:var(--gc-ink);border:1px solid var(--gc-border);border-radius:10px;box-shadow:0 8px 24px var(--gc-shadow);
@@ -990,6 +1000,58 @@ window.__ModuleLoader__.load({
         'source.filter': '自行输入会话名筛选',
         'source.none': '没有匹配当前筛选的会话',
         'source.clear': '清除筛选',
+        'guide.title': '如何选择角色或添加方式？',
+        'guide.start': '第一次建组？没有要沿用的对话，就选「标准助手」。如果想指定某个模型（如本地模型），选「按模型临时添加」。',
+        'guide.axes': '角色决定助手怎样使用工具；执行模型决定由哪个模型回答；权限等级决定哪些操作被允许。组长另行指定：上述选择都不会自动提权，也不决定谁能接单。',
+        'guide.new': '从空白会话开始：选角色，或自己选模型',
+        'guide.history': '从已有对话开始：继续原会话，或复制一份',
+        'guide.example': '例如：',
+        'guide.tempLabel': '按模型临时添加',
+        'guide.temp': '新建一个没有对话历史的频道成员。请在「执行模型」里自己挑选模型；工具沿用频道临时成员的配置，不需要预先建立角色。',
+        'guide.tempEx': '想让本地部署的模型审稿：选这一项，再选本地模型；若不希望它改文件，将权限设为仅可查看。',
+        'guide.link': '让原会话本人加入，不创建副本。它保留历史、模型和权限，新的频道任务也会进入同一个会话。仅可选本工作区内聊过、未归档、空闲且未被其他频道占用的普通会话。',
+        'guide.linkEx': '已和一个助手讨论过预算，现在请它在频道继续核对数字。填的是频道称呼，不会改原会话标题；移出成员也不会删除原会话。',
+        'guide.fork': '把来源会话当前已保存的历史复制到一个新的成员会话中。副本可以借用已有背景；从建组起，原会话和副本的后续对话互不回写。',
+        'guide.forkEx': '已有一套产品方案，想让组员在同一背景下另做备选，不打扰原讨论。分开的是会话记录，不是工作区文件的备份。',
+        'guide.standard': '新建通用助手，可直接搜索、读取和编辑文件，也可通过终端运行命令。不需要特殊工作方式时，选它即可。',
+        'guide.standardEx': '让它找到插件的建组代码、修改一处界面文字，再跑一次检查。能否写入仍取决于权限。',
+        'guide.ptc': '新建擅长批量操作的助手。它用一段程序循环、筛选或组合已有工具，而不是逐次向模型返回每个中间结果。不是换了更强的模型。',
+        'guide.ptcEx': '检查 50 个插件的版本，只汇总不一致的条目。只改一句文案，用标准助手就够了。',
+        'guide.minimal': '新建以终端为主的助手。它用命令代替许多专用文件工具，终端会记住上一次所在的目录和变量。「精简」不等于「只读」。',
+        'guide.minimalEx': '在同一终端切换目录、设置变量、连续执行构建命令。若只想限制修改，请调权限，不必换成精简助手。',
+        'guide.cordis': '新建面向 DSH 本身的开发助手。除了改代码，还能查询宿主实际提供的接口和界面插槽，适合开发或排查 DSH 插件。',
+        'guide.cordisEx': '检查插件按钮为什么没有挂到侧栏。开发与 DSH 无关的普通项目，选标准助手即可。',
+        'guide.group-member': '按频道插件预设新建一位组员。它带频道身份提示，默认工具配置与标准助手相近。选这项会沿用默认模型；若要现在点名某个模型，选「按模型临时添加」。',
+        'guide.group-memberEx': '给新成员取名「校对」，让它领取校对任务并回报结果。其他角色加入频道后同样可以接单。',
+        'guide.custom': '按这个自定义角色新建会话。具体工具和工作方式由角色配置决定，角色名称本身不代表更高权限。',
+        'preset.standard': '标准助手',
+        'preset.ptc': '程序化工具调用',
+        'preset.minimal': '精简助手',
+        'preset.cordis': '插件开发助手',
+        'draft.link': '选择已有会话成为成员',
+        'draft.fork': '分叉已有会话成为成员',
+        'draft.nameLabel': '成员名称',
+        'draft.aliasLabel': '频道称呼',
+        'draft.roleLabel': '角色或添加方式',
+        'draft.linkLabel': '要加入的会话',
+        'draft.forkLabel': '要分叉的会话',
+        'draft.source': '选择来源会话',
+        'draft.noSource': '没有可选的来源会话',
+        'draft.loadingSources': '正在读取来源会话…',
+        'draft.previousSource': '上次选择：{name}（请重新选择或重试原请求）',
+        'draft.forkHint': '按当前已保存的历史创建独立副本，原会话不受影响。',
+        'draft.invalidSource': '成员 {number}：请重新选择一个符合条件的来源会话。',
+        'draft.duplicate': '同一个来源会话在本次建组中只能选择一次。',
+        'source.mode': '添加方式',
+        'source.copy': '创建副本',
+        'source.copyHint': '在本频道工作区建立独立副本，继承来源会话历史、角色和模型；来源会话不受影响。',
+        'source.direct': '直接加入',
+        'source.directAction': '将原会话加入频道',
+        'source.directHint': '使用原会话接收频道任务，不创建副本。频道任务和单聊共用同一份上下文；频道称呼不会更改原会话标题。',
+        'source.directLimits': '只能选择本工作区未归档、已有对话、空闲且没有待处理输入的普通会话。已被频道占用的会话不能直接加入。',
+        'source.directEmpty': '本工作区没有符合条件的会话。也可以选择「创建副本」。',
+        'source.directName': '频道称呼（可留空以沿用会话标题）',
+        'member.directSettings': '直接加入的原会话：角色、模型和权限沿用原会话，请在原会话中调整执行设置。',
         'member.model': '执行模型',
         'member.effort': '推理等级',
         'member.permission': '权限等级',
@@ -1178,6 +1240,58 @@ window.__ModuleLoader__.load({
         'source.filter': 'Type a session name to filter',
         'source.none': 'No session matches this filter',
         'source.clear': 'Clear filter',
+        'guide.title': 'Which role or session should I choose?',
+        'guide.start': 'New to groups? Pick Standard to start fresh. To choose a particular model, including a local one, pick Add by model.',
+        'guide.axes': 'The role sets how the assistant uses tools. The model generates its answers. Permissions govern what actions are allowed. Choose the group lead separately; any member can receive tasks.',
+        'guide.new': 'Start a new session: pick a role or select a model',
+        'guide.history': 'Start with history: use the original or make a copy',
+        'guide.example': 'Example: ',
+        'guide.tempLabel': 'Add by model',
+        'guide.temp': 'Create a fresh channel member, then choose its model explicitly. It uses the channel member toolset; you do not need a custom role.',
+        'guide.tempEx': 'Select your local model to review a draft. Choose read-only permissions if it should not edit files.',
+        'guide.link': 'Add the original session, not a copy. It keeps its history, model and permissions. Channel tasks enter that same conversation. Choose an idle, unarchived ordinary session with history in this workspace that is not already assigned to a channel.',
+        'guide.linkEx': 'Bring the assistant that discussed your budget into the group to check the numbers. A channel alias does not rename its session; removing the member does not delete it.',
+        'guide.fork': 'Create a separate member session from the saved history of a source session. The copy starts with that context, but future conversations are not written back to each other.',
+        'guide.forkEx': 'Explore an alternative design without changing the original conversation. A fork copies conversation history, not workspace files.',
+        'guide.standard': 'Start a general-purpose assistant. It can use file search, reading, editing and shell tools directly. Choose this for most tasks.',
+        'guide.standardEx': 'Find the group dialog, change a label and run a check. File writes still depend on permissions.',
+        'guide.ptc': 'Start an assistant that calls its tools through a program. It can loop, filter and combine results without returning each intermediate result to the model. This is an execution style, not a stronger model.',
+        'guide.ptcEx': 'Check the versions of 50 plugins and report only mismatches. For a single text edit, Standard is simpler.',
+        'guide.minimal': 'Start a terminal-oriented assistant with fewer dedicated file tools. Its shell keeps the current directory and variables across commands. Minimal does not mean read-only.',
+        'guide.minimalEx': 'Set a variable, change directory and run a sequence of builds. Use permissions, not this role, to restrict edits.',
+        'guide.cordis': 'Start an assistant for work on DSH itself. It can inspect the interfaces and UI slots exposed by the running host, in addition to editing code.',
+        'guide.cordisEx': 'Find out why a DSH plugin button is absent from the sidebar. For unrelated application development, use Standard.',
+        'guide.group-member': 'Create a member using the channel plugin preset. Its instructions identify its channel role, and its default toolset resembles Standard. Use Add by model instead to select a specific model now.',
+        'guide.group-memberEx': 'Name the member Proofreader and assign it review tasks. Other roles can take channel tasks too.',
+        'guide.custom': 'Start a new session with this custom role. Its configuration determines its tools and behavior; the role name does not grant permissions.',
+        'preset.standard': 'Standard',
+        'preset.ptc': 'PTC',
+        'preset.minimal': 'Minimal',
+        'preset.cordis': 'Cordis',
+        'draft.link': 'Use existing session directly',
+        'draft.fork': 'Fork an existing session',
+        'draft.nameLabel': 'Member name',
+        'draft.aliasLabel': 'Channel alias',
+        'draft.roleLabel': 'Role or member source',
+        'draft.linkLabel': 'Session to join',
+        'draft.forkLabel': 'Session to fork',
+        'draft.source': 'Select source session',
+        'draft.noSource': 'No eligible source session',
+        'draft.loadingSources': 'Loading source sessions…',
+        'draft.previousSource': 'Previous selection: {name} (choose again or retry original request)',
+        'draft.forkHint': 'Create an independent copy from the currently saved history; the source is unchanged.',
+        'draft.invalidSource': 'Member {number}: select an eligible source session.',
+        'draft.duplicate': 'Select each source session only once in this group.',
+        'source.mode': 'How to add',
+        'source.copy': 'Create a copy',
+        'source.copyHint': 'Create an independent copy in this workspace with the source conversation history, role and model. The source session is unchanged.',
+        'source.direct': 'Join directly',
+        'source.directAction': 'Add original session to channel',
+        'source.directHint': 'Use the original session for channel tasks without creating a copy. Channel tasks and private chat share its context. The channel name for this member does not change the session title.',
+        'source.directLimits': 'Choose an unarchived ordinary session in this workspace with existing conversation history, no active turn or pending input, and no existing channel membership.',
+        'source.directEmpty': 'No eligible session in this workspace. You can also choose “Create a copy”.',
+        'source.directName': 'Name in channel (optional; defaults to session title)',
+        'member.directSettings': 'This member uses the original session. Manage its role, model and permissions in that session.',
         'member.model': 'Model',
         'member.effort': 'Reasoning level',
         'member.permission': 'Permission level',
@@ -1476,7 +1590,7 @@ window.__ModuleLoader__.load({
       return result.error && result.error.code === 'workspace-file/not-found'
     }
 
-    function useChannels(ctx, sessions, workspaceState) {
+    function useChannels(ctx, sessions, workspaceState, enabled = true) {
       const appState = useAppState()
       const workspaceKey = `${workspaceState.state}:${workspaceState.phase}:${workspaceState.items.map(workspace => `${workspace.workspaceId}:${workspace.sessionIds.join(',')}`).join('|')}`
       const [state, setState] = React.useState({ rows: [], loading: true, error: '' })
@@ -1492,6 +1606,7 @@ window.__ModuleLoader__.load({
       }
 
       React.useEffect(() => {
+        if (!enabled) return
         let alive = true
         let busy = false
         const generation = ++refreshGeneration.current
@@ -1628,7 +1743,7 @@ window.__ModuleLoader__.load({
         void refresh()
         const timer = setInterval(refresh, 4000)
         return () => { alive = false; clearInterval(timer) }
-      }, [ctx, sessions.ids.join('|'), workspaceKey, appState.refreshToken])
+      }, [ctx, sessions.ids.join('|'), workspaceKey, appState.refreshToken, enabled])
 
       return state
     }
@@ -1789,48 +1904,158 @@ window.__ModuleLoader__.load({
       return textFor(ctx, 'duration.hours', { hours, minutes: minutes % 60 })
     }
 
+    // Built-in IDs stay stable in command payloads. Keep an explicitly renamed preset verbatim.
+    function presetLabel(ctx, id, rows) {
+      const name = rows.find(row => row.id === id)?.name
+      if (name && name !== id) return name
+      return ['standard', 'ptc', 'minimal', 'cordis'].includes(id) ? textFor(ctx, `preset.${id}`) : id
+    }
+
+    function sessionSourceGroups(ctx, sessions, workspaces, channels, workspaceId, anchorId, direct, requireAnchor = true) {
+      // The source list follows the sidebar: workspaces in sidebar order, session
+      // order inside each workspace, and sidebar-外 sessions in a 更多会话 group.
+      // Channel entries and technical sessions stay out; sessions that are already
+      // a channel's member are selectable and labelled with their source.
+      const anchors = new Set(anchorId ? [anchorId.toLowerCase()] : [])
+      const memberSource = new Map()
+      const reserved = new Set()
+      for (const row of (channels?.rows ?? [])) {
+        for (const anchorId of channelAnchorIds(row.id)) anchors.add(anchorId.toLowerCase())
+        if (!row.channel) continue
+        for (const member of row.channel.members) {
+          const id = member.sessionId.toLowerCase()
+          // A removed link releases the original session. Generated and forked members remain reserved.
+          if (member.linked && (member.removedAt || row.channel.creationPending)) continue
+          reserved.add(id)
+          if (!memberSource.has(id)) memberSource.set(id, row.channel)
+        }
+        for (const fork of row.channel.memberForks ?? []) reserved.add(fork.sessionId.toLowerCase())
+      }
+      const archived = new Set(workspaces.archivedSessionIds)
+      const listed = new Set(sessions.ids)
+      const makeOption = sessionId => {
+        const summary = sessions.byId[sessionId]
+        if (!summary || summary.origin === 'subagent' || anchors.has(sessionId.toLowerCase())) return null
+        if (direct) {
+          const inbox = summary.projectionValues?.inbox ?? sessions.projectionsBySession?.[sessionId]?.values?.inbox
+          if (!listed.has(sessionId) || archived.has(sessionId) || summary.blank || summary.running
+            || summary.formatStatus === 'migration-required' || summary.projectionValues?.agentPreset === 'group-channel'
+            || inbox?.['next-step']?.length || inbox?.['next-turn']?.length || reserved.has(sessionId.toLowerCase())) return null
+        }
+        const sourceChannel = memberSource.get(sessionId.toLowerCase())
+        return {
+          sessionId,
+          title: summary.displayTitle || summary.title || sessionId,
+          running: Boolean(summary.running),
+          at: summary.updatedAt,
+          fromChannel: sourceChannel ? sourceChannel.name : null,
+        }
+      }
+      // Use the channel record's owning workspace, not the sidebar's selected workspace or a path label.
+      const sourceWorkspaces = direct ? workspaces.items.filter(workspace => workspace.workspaceId === workspaceId
+        && (!requireAnchor || workspace.sessionIds.includes(anchorId) && !archived.has(anchorId))) : workspaces.items
+      const groups = sourceWorkspaces.map(workspace => ({
+        key: workspace.workspaceId,
+        name: workspace.title || workspace.path,
+        path: workspace.path,
+        options: (workspace.sessionIds ?? []).map(makeOption).filter(Boolean),
+      }))
+      if (!direct) {
+        const outside = sessions.ids.filter(id => !workspaces.items.some(workspace => (workspace.sessionIds ?? []).includes(id)))
+          .map(makeOption).filter(Boolean)
+        if (outside.length) groups.push({ key: 'more', name: textFor(ctx, 'source.more'), options: outside })
+      }
+      return groups
+    }
+
+    // Keep the comparison and the live row explanation in sync. Source choices are
+    // not preset IDs: a custom preset named "link" must still use its own metadata.
+    function roleHelp(ctx, presets, value) {
+      const t = key => textFor(ctx, key)
+      const source = value === ':link' || value === ':fork'
+      const row = presets.find(item => item.id === value)
+      const known = ['standard', 'ptc', 'minimal', 'cordis', 'group-member'].includes(value)
+      const kind = !value ? 'temp' : source ? value.slice(1) : known ? value : 'custom'
+      const name = !value ? t('guide.tempLabel') : source ? t('draft.' + kind) : presetLabel(ctx, value, presets)
+      return { name, info: kind === 'custom' ? (row?.description || t('guide.custom')) : t('guide.' + kind),
+        example: kind === 'custom' ? '' : t(`guide.${kind}Ex`) }
+    }
+
+    function RoleGuide({ ctx, presets }) {
+      const group = (heading, values) => h('section', null,
+        h('h4', null, textFor(ctx, heading)), h('dl', null, values.map(value => {
+          const { name, info, example } = roleHelp(ctx, presets, value)
+          return h('div', { key: value }, h('dt', null, name), h('dd', null, info),
+            example && h('dd', { className: 'gc-guide-example' }, textFor(ctx, 'guide.example'), example))
+        })))
+      return h('details', { className: 'gc-role-guide' }, h('summary', null, textFor(ctx, 'guide.title')),
+        h('p', null, textFor(ctx, 'guide.start')), h('p', null, textFor(ctx, 'guide.axes')),
+        group('guide.new', ['', ...presets.map(row => row.id)]), group('guide.history', [':link', ':fork']))
+    }
+
     function MemberDraft(props) {
       const { member, index, presets, models, permissions, leader, canRemove, onChange, onRemove, onLeader } = props
+      const fromSession = member.kind === 'link' || member.kind === 'fork'
+      const sources = member.kind === 'link' ? props.linkGroups : props.forkGroups
+      const roleValue = fromSession ? `:${member.kind}` : member.preset || ''
+      const roleNoteId = React.useId()
+      const help = roleHelp(props.ctx, presets, roleValue)
       const modelIndex = models.findIndex(row => row.provider === member.provider && row.id === member.model)
       const model = modelIndex >= 0 ? models[modelIndex] : undefined
       const effort = member.reasoningEffort ?? model?.defaultEffort ?? ''
       const permissionRows = permissionOptions(props.ctx, permissions)
       const stalePermission = Boolean(member.permissionPreset)
         && !permissionRows.some(row => row.value === member.permissionPreset)
-      return h('div', { className: 'gc-member-form' },
-        h('input', {
+      const labelField = (key, control) => h('label', { className: 'gc-draft-field' },
+        h('span', { className: 'gc-field-label' }, textFor(props.ctx, key)), control)
+      return h('fieldset', { className: 'gc-member-form', disabled: props.locked, style: { minWidth: 0 }, 'aria-label': `成员 ${index + 1}` },
+        labelField(fromSession ? 'draft.aliasLabel' : 'draft.nameLabel', h('input', {
           className: 'gc-input', value: member.name, maxLength: 64,
-          placeholder: `成员 ${index + 1}`,
+          placeholder: fromSession ? textFor(props.ctx, 'source.directName') : `成员 ${index + 1}`,
           onChange: event => onChange({ ...member, name: event.target.value }),
-        }),
-        h('select', {
-          className: 'gc-select', value: member.preset || '',
-          title: '角色预设',
-          onChange: event => onChange({
-            ...member, preset: event.target.value || undefined,
-            provider: undefined, model: undefined, reasoningEffort: undefined,
-          }),
-        }, [h('option', { key: 'model', value: '' }, '按模型临时添加'), ...presets.map(row => h('option', { key: row.id, value: row.id }, row.name || row.id))]),
-        h('select', {
+        })),
+        labelField('draft.roleLabel', h('select', {
+          className: 'gc-select', value: roleValue, 'aria-describedby': roleNoteId,
+          title: textFor(props.ctx, 'draft.roleLabel'),
+          onChange: event => {
+            const value = event.target.value
+            if (value === ':link' || value === ':fork') onChange({ kind: value.slice(1), name: '', sourceSessionId: '' })
+            else onChange({ name: member.name || `成员 ${index + 1}`, preset: value || undefined,
+              permissionPreset: fromSession ? undefined : member.permissionPreset })
+          },
+        }, [h('option', { key: 'model', value: '' }, textFor(props.ctx, 'guide.tempLabel')),
+          ...['link', 'fork'].map(kind => h('option', { key: ':' + kind, value: ':' + kind }, textFor(props.ctx, `draft.${kind}`))),
+          ...presets.map(row => h('option', { key: row.id, value: row.id }, presetLabel(props.ctx, row.id, presets)))])),
+        fromSession && labelField(member.kind === 'link' ? 'draft.linkLabel' : 'draft.forkLabel', h('select', {
+          className: 'gc-select', value: member.sourceSessionId || '',
+          disabled: props.locked || props.loadingSources,
+          onChange: event => onChange({ ...member, sourceSessionId: event.target.value }),
+        }, h('option', { value: '' }, textFor(props.ctx, props.loadingSources ? 'draft.loadingSources' : sources.some(g => g.options.length) ? 'draft.source' : 'draft.noSource')),
+        member.sourceSessionId && !sources.some(g => g.options.some(o => o.sessionId === member.sourceSessionId))
+          ? h('option', { value: member.sourceSessionId, disabled: true }, textFor(props.ctx, 'draft.previousSource', { name: props.sourceTitle || member.sourceSessionId })) : null,
+        sources.filter(g => g.options.length).map(g => h('optgroup', { key: g.key, label: g.name }, g.options.map(o => h('option', {
+          key: o.sessionId, value: o.sessionId, disabled: props.taken.has(o.sessionId), title: o.sessionId,
+        }, [o.title, o.fromChannel].filter(Boolean).join(' · '))))))),
+        !fromSession && labelField('member.model', h('select', {
           className: 'gc-select', disabled: Boolean(member.preset),
           value: modelIndex < 0 ? '' : String(modelIndex),
           title: '执行模型',
           onChange: event => {
-            const picked = models[Number(event.target.value)]
+            const picked = event.target.value === '' ? undefined : models[Number(event.target.value)]
             onChange({ ...member, preset: undefined, provider: picked?.provider, model: picked?.id, reasoningEffort: undefined })
           },
         }, [h('option', { key: 'none', value: '' }, '选择临时模型'), ...models.map((row, modelAt) => h('option', {
           key: `${row.provider}/${row.id}`,
           value: String(modelAt),
-        }, `${row.providerName || row.provider} / ${row.name || row.id}`))]),
-        h('select', {
+        }, `${row.providerName || row.provider} / ${row.name || row.id}`))])),
+        !fromSession && labelField('member.effort', h('select', {
           className: 'gc-select', disabled: !model,
           value: effort, title: model ? '推理等级' : '推理等级由角色决定',
           onChange: event => onChange({ ...member, reasoningEffort: event.target.value || undefined }),
         }, [h('option', { key: 'default', value: '' }, '跟随模型默认'), ...(model?.efforts ?? []).map(row => h('option', {
           key: row.id, value: row.id,
-        }, row.name || row.id))]),
-        h('select', {
+        }, row.name || row.id))])),
+        !fromSession && labelField('member.permission', h('select', {
           className: 'gc-select', value: member.permissionPreset ?? '',
           title: '权限等级', disabled: !permissionRows.length,
           onChange: event => onChange({ ...member, permissionPreset: event.target.value || undefined }),
@@ -1842,12 +2067,15 @@ window.__ModuleLoader__.load({
           ...permissionRows.map(row => h('option', {
             key: row.value, value: row.value, title: row.description,
           }, row.label)),
-        ]),
+        ])),
         h('div', { className: 'gc-row', style: { margin: 0 } },
           h('label', { className: 'gc-small', title: '将该成员设为组长' },
             h('input', { type: 'radio', name: 'gc-leader', checked: leader, onChange: onLeader }), ' 组长'),
           h('button', { type: 'button', className: 'gc-button', disabled: !canRemove, onClick: onRemove, title: '删除成员' }, '−'),
         ),
+        h('div', { id: roleNoteId, className: 'gc-role-note', 'aria-live': 'polite' },
+          h('strong', null, help.name), h('p', null, help.info),
+          help.example && h('p', { className: 'gc-guide-example' }, textFor(props.ctx, 'guide.example'), help.example)),
       )
     }
 
@@ -1914,6 +2142,8 @@ window.__ModuleLoader__.load({
       const [channelMode, setChannelMode] = React.useState('ask')
       const [instructions, setInstructions] = React.useState('')
       const [members, setMembers] = React.useState([{ name: '组长', preset: undefined, provider: undefined, model: undefined }])
+      const needsSources = members.some(member => member.kind)
+      const channels = useChannels(ctx, sessions, workspaceState, needsSources)
       const [leaderIndex, setLeaderIndex] = React.useState(0)
       const [workspaceId, setWorkspaceId] = React.useState('')
       const [chooseDirectory, setChooseDirectory] = React.useState(false)
@@ -1929,8 +2159,8 @@ window.__ModuleLoader__.load({
       }, busy || workspaceBusy)
 
       React.useEffect(() => {
-        if (!roster.loading && roster.presets.length && !members[0].preset && !members[0].model) {
-          setMembers(current => current.map((member, index) => index === 0
+        if (!roster.loading && roster.presets.length && !members[0].kind && !members[0].preset && !members[0].model) {
+          setMembers(current => current.map((member, index) => index === 0 && !member.kind && !member.preset && !member.model
             ? { ...member, preset: roster.presets[0].id }
             : member))
         }
@@ -1943,7 +2173,11 @@ window.__ModuleLoader__.load({
       }, [workspaceId, sessions.ids.join('|'), workspaceState.items])
 
       const workspace = workspaceState.items.find(item => item.workspaceId === workspaceId)
+      const groupsFor = direct => sessionSourceGroups(ctx, sessions, workspaceState, channels, workspaceId, pendingAnchor?.sessionId, direct, false)
+      const linkGroups = needsSources && !channels.loading ? groupsFor(true) : []
+      const forkGroups = needsSources && !channels.loading ? groupsFor(false) : []
       const selectWorkspace = id => {
+        if (id !== workspaceId) setMembers(current => current.map(member => member.kind ? { ...member, sourceSessionId: '' } : member))
         setWorkspaceId(id)
         setPendingAnchor(null)
         setWorkspaceError('')
@@ -1982,25 +2216,44 @@ window.__ModuleLoader__.load({
       }
 
       const create = async () => {
+        if (busy || workspaceBusy) return
         setBusy(true)
         setError('')
         try {
           if (!name.trim()) throw new Error('请填写频道名')
-          if (roster.loading) throw new Error('角色和模型目录仍在读取')
+          if (roster.loading && members.some(m => !m.kind)) throw new Error('角色和模型目录仍在读取')
           if (!members.length) throw new Error('至少添加一位成员')
           if (!workspaceId || !workspaceState.items.some(workspace => workspace.workspaceId === workspaceId)) {
             throw new Error('请选择一个仍然可用的工作区')
           }
-          const names = new Set()
-          for (const member of members) {
+          // Only replay an identical draft to the same anchor if the Host claimed a source before a reply was lost.
+          const draftKey = JSON.stringify([workspaceId, name.trim(), channelMode, instructions.trim(), leaderIndex, members])
+          const retry = pendingAnchor?.submitted === draftKey
+          const names = new Set(), selectedIds = new Set()
+          const drafts = members.map((member, index) => {
             const memberName = member.name.trim()
-            if (!memberName) throw new Error('请填写每位成员的名称')
-            if (names.has(memberName.toLocaleLowerCase())) throw new Error(`成员名称「${memberName}」重复`)
-            names.add(memberName.toLocaleLowerCase())
-            if (!member.preset && !(member.provider && member.model)) {
-              throw new Error(`请为「${memberName}」选择角色或临时模型`)
+            if (memberName) {
+              if (names.has(memberName.toLocaleLowerCase())) throw new Error(`成员名称「${memberName}」重复`)
+              names.add(memberName.toLocaleLowerCase())
             }
-          }
+            if (member.kind) {
+              const groups = member.kind === 'link' ? linkGroups : forkGroups
+              if (!member.sourceSessionId || (!retry && !groups.some(g => g.options.some(o => o.sessionId === member.sourceSessionId)))) {
+                throw new Error(textFor(ctx, 'draft.invalidSource', { number: index + 1 }))
+              }
+              if (selectedIds.has(member.sourceSessionId)) throw new Error(textFor(ctx, 'draft.duplicate'))
+              selectedIds.add(member.sourceSessionId)
+              return { kind: member.kind, sourceSessionId: member.sourceSessionId, ...(memberName ? { name: memberName } : {}) }
+            }
+            if (!memberName) throw new Error('请填写每位成员的名称')
+            if (!member.preset && !(member.provider && member.model)) throw new Error(`请为「${memberName}」选择角色或临时模型`)
+            return { name: memberName,
+              ...(member.preset ? { preset: member.preset } : {}),
+              ...(member.provider && member.model ? { provider: member.provider, model: member.model } : {}),
+              ...(member.reasoningEffort ? { reasoningEffort: member.reasoningEffort } : {}),
+              ...(member.permissionPreset ? { permissionPreset: member.permissionPreset } : {}),
+            }
+          })
 
           const leader = members[leaderIndex]
           if (!leader) throw new Error('请选择一位组长')
@@ -2019,6 +2272,7 @@ window.__ModuleLoader__.load({
             setPendingAnchor(anchor)
           }
 
+          setPendingAnchor({ ...anchor, submitted: draftKey })
           await runCommand(ctx, anchor.sessionId, {
             op: 'create',
             id: anchor.id,
@@ -2027,13 +2281,7 @@ window.__ModuleLoader__.load({
             mode: channelMode,
             instructions: instructions.trim(),
             leaderIndex,
-            members: members.map(member => ({
-              name: member.name.trim(),
-              ...(member.preset ? { preset: member.preset } : {}),
-              ...(member.provider && member.model ? { provider: member.provider, model: member.model } : {}),
-              ...(member.reasoningEffort ? { reasoningEffort: member.reasoningEffort } : {}),
-              ...(member.permissionPreset ? { permissionPreset: member.permissionPreset } : {}),
-            })),
+            members: drafts,
           })
           await ctx.sessions.refresh()
           appStore.update({ selectedChannelId: anchor.id, jumpMessageId: '', refreshToken: appStore.snapshot.refreshToken + 1 })
@@ -2094,6 +2342,7 @@ window.__ModuleLoader__.load({
               onClick: () => setMembers(current => [...current, { name: `成员 ${current.length + 1}` }]),
             }, '＋ 添加成员'),
           ),
+          h(RoleGuide, { ctx, presets: roster.presets }),
           members.map((member, index) => h(MemberDraft, {
             key: index,
             ctx,
@@ -2103,6 +2352,10 @@ window.__ModuleLoader__.load({
             models: roster.models,
             permissions,
             leader: leaderIndex === index,
+            linkGroups, forkGroups,
+            locked: busy || workspaceBusy, loadingSources: channels.loading,
+            sourceTitle: sessions.byId[member.sourceSessionId]?.displayTitle,
+            taken: new Set(members.filter((_, i) => i !== index).map(row => row.sourceSessionId).filter(Boolean)),
             canRemove: !busy && members.length > 1,
             onChange: value => setMembers(current => current.map((row, at) => at === index ? value : row)),
             onRemove: () => {
@@ -2131,7 +2384,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'gc-modal-actions' },
           h('button', { className: 'gc-button', type: 'button', disabled: busy || workspaceBusy, onClick: onClose }, '取消'),
           h('button', {
-            className: 'gc-button gc-primary', type: 'button', disabled: busy || workspaceBusy || chooseDirectory || roster.loading || !workspaceId,
+            className: 'gc-button gc-primary', type: 'button', disabled: busy || workspaceBusy || chooseDirectory || (roster.loading && members.some(m => !m.kind)) || (needsSources && channels.loading) || !workspaceId,
             onClick: create,
           }, busy ? '正在创建…' : pendingAnchor?.created ? '重试创建频道' : '确认并进入频道'),
         ),
@@ -3620,11 +3873,13 @@ window.__ModuleLoader__.load({
       const [selectedTask, setSelectedTask] = React.useState(null)
       const available = channels.rows.flatMap(row => {
         if (!row.channel) return []
-        const member = row.channel.members.find(candidate => candidate.sessionId === props.sessionId)
-        if (!member) return []
-        return row.channel.tasks
-          .filter(task => task.memberId === member.id && taskHasReceipt(task))
-          .map((task, index) => ({ row, member, task, index }))
+        // A directly joined session may leave and rejoin under another member ID.
+        // Include each matching membership for history, not for active routing.
+        const byMember = new Map(row.channel.members.filter(member => member.sessionId === props.sessionId)
+          .map(member => [member.id, member]))
+        if (!byMember.size) return []
+        return row.channel.tasks.flatMap((task, index) => byMember.has(task.memberId) && taskHasReceipt(task)
+          ? [{ row, member: byMember.get(task.memberId), task, index }] : [])
       })
       if (!available.length) return null
       // The source jump starts on the newest task: last activity first, then the
@@ -3873,6 +4128,9 @@ window.__ModuleLoader__.load({
       const [channelMode, setChannelMode] = React.useState(channel.mode || 'ask')
       const [leaderId, setLeaderId] = React.useState(channel.leaderId || '')
       const [description, setDescription] = React.useState(channel.instructions || '')
+      // Keep the existing copy flow as the default: linking deliberately shares the original session.
+      const [addMode, setAddMode] = React.useState('copy')
+      const direct = addMode === 'direct'
       const [sourceSessionId, setSourceSessionId] = React.useState('')
       const [memberName, setMemberName] = React.useState('')
       const [forkTiming, setForkTiming] = React.useState('idle')
@@ -3889,40 +4147,7 @@ window.__ModuleLoader__.load({
         setDescription(channel.instructions || '')
       }, [channel.id, channel.mode, channel.leaderId, channel.instructions])
 
-      // The source list follows the sidebar: workspaces in sidebar order, session
-      // order inside each workspace, and sidebar-外 sessions in a 更多会话 group.
-      // Channel entries and technical sessions stay out; sessions that are already
-      // a channel's member are selectable and labelled with their source.
-      const anchors = new Set()
-      const memberSource = new Map()
-      for (const row of (channels?.rows ?? [])) {
-        if (!row.channel) continue
-        for (const anchorId of channelAnchorIds(row.channel.id)) anchors.add(anchorId.toLowerCase())
-        for (const member of row.channel.members) {
-          if (!memberSource.has(member.sessionId.toLowerCase())) memberSource.set(member.sessionId.toLowerCase(), row.channel)
-        }
-      }
-      const makeOption = sessionId => {
-        const summary = sessions.byId[sessionId]
-        if (!summary || summary.origin === 'subagent' || anchors.has(sessionId.toLowerCase())) return null
-        const sourceChannel = memberSource.get(sessionId.toLowerCase())
-        return {
-          sessionId,
-          title: summary.displayTitle || summary.title || sessionId,
-          running: Boolean(summary.running),
-          at: summary.updatedAt,
-          fromChannel: sourceChannel ? sourceChannel.name : null,
-        }
-      }
-      const groups = workspaces.items.map(workspace => ({
-        key: workspace.workspaceId,
-        name: workspace.title || workspace.path,
-        path: workspace.path,
-        options: (workspace.sessionIds ?? []).map(makeOption).filter(Boolean),
-      }))
-      const outside = sessions.ids.filter(id => !workspaces.items.some(workspace => (workspace.sessionIds ?? []).includes(id)))
-        .map(makeOption).filter(Boolean)
-      if (outside.length) groups.push({ key: 'more', name: textFor(ctx, 'source.more'), options: outside })
+      const groups = sessionSourceGroups(ctx, sessions, workspaces, channels, props.workspaceId, channel.sessionId, direct)
       const sourceQuery = filter.trim().toLocaleLowerCase()
       const filtered = groups.map(group => ({
         ...group,
@@ -3960,11 +4185,11 @@ window.__ModuleLoader__.load({
         await run({ op: 'settings', mode: channelMode, leaderId, instructions: description })
       }
       const addMember = async () => {
-        if (!selectedSource) return
-        const id = crypto.randomUUID()
-        const ok = await run({
-          op: 'fork-member', id, sourceSessionId, name: memberName.trim() || undefined, timing: forkTiming,
-        })
+        if (busy || !selectedSource) return
+        const name = memberName.trim() || undefined
+        const ok = await run(direct
+          ? { op: 'member-link', sourceSessionId: selectedSource.sessionId, name }
+          : { op: 'fork-member', id: crypto.randomUUID(), sourceSessionId: selectedSource.sessionId, name, timing: forkTiming })
         if (ok) {
           setSourceSessionId('')
           setMemberName('')
@@ -4062,7 +4287,7 @@ window.__ModuleLoader__.load({
                   ),
                   h('div', { className: 'gc-small' }, member.removedAt
                     ? '已移出小组；单聊与历史保留，可继续打开查看'
-                    : `${member.preset || '临时模型'}${member.ready === false ? ' · 准备中' : ''}${member.fork ? ` · 副本自 ${sessions.byId[member.fork.sourceSessionId]?.displayTitle || member.fork.sourceSessionId}` : ''}${` · ${textFor(ctx, 'member.current')} ${member.model || textFor(ctx, 'member.roleModel')}${member.reasoningEffort ? ` · ${member.reasoningEffort}` : ` · ${textFor(ctx, 'member.roleEffort')}`}${member.permissionPreset ? ` · ${permissionLabel(ctx, permissions, member.permissionPreset)}` : ` · ${permissionDefaultLabel(ctx, permissions)}`}`}`),
+                    : member.linked ? [member.preset && presetLabel(ctx, member.preset, roster.presets), textFor(ctx, 'member.directSettings')].filter(Boolean).join(' · ') : `${member.preset ? presetLabel(ctx, member.preset, roster.presets) : '临时模型'}${member.ready === false ? ' · 准备中' : ''}${member.fork ? ` · 副本自 ${sessions.byId[member.fork.sourceSessionId]?.displayTitle || member.fork.sourceSessionId}` : ''}${` · ${textFor(ctx, 'member.current')} ${member.model || textFor(ctx, 'member.roleModel')}${member.reasoningEffort ? ` · ${member.reasoningEffort}` : ` · ${textFor(ctx, 'member.roleEffort')}`}${member.permissionPreset ? ` · ${permissionLabel(ctx, permissions, member.permissionPreset)}` : ` · ${permissionDefaultLabel(ctx, permissions)}`}`}`),
                   pendingDiff ? h('div', { className: 'gc-small', style: { marginTop: 2 } },
                     `${textFor(ctx, 'member.pending')} ${pending.model || textFor(ctx, 'member.roleModel')} · ${pending.reasoningEffort || textFor(ctx, 'member.roleEffort')} · ${pending.permissionPreset ? permissionLabel(ctx, permissions, pending.permissionPreset) : permissionDefaultLabel(ctx, permissions)} · ${textFor(ctx, 'member.applied')}`,
                   ) : null,
@@ -4070,7 +4295,7 @@ window.__ModuleLoader__.load({
                   roster.error ? h('p', { className: 'gc-error gc-small' }, `目录读取失败：${roster.error}`) : null,
                   permissions.loading ? h('p', { className: 'gc-small' }, '正在读取权限等级目录…') : null,
                   permissions.error ? h('p', { className: 'gc-error gc-small' }, `权限目录读取失败：${permissions.error}`) : null,
-                  h('div', { className: 'gc-member-options' },
+                  !member.linked && h('div', { className: 'gc-member-options' },
                     h('select', {
                       className: 'gc-select', value: draft.provider && draft.model ? `${draft.provider}/${draft.model}` : '',
                       disabled: busy || Boolean(member.removedAt), title: textFor(ctx, 'member.model'),
@@ -4120,7 +4345,7 @@ window.__ModuleLoader__.load({
                     type: 'button', className: 'gc-button', disabled: busy || renameDrafts[member.id] === undefined,
                     onClick: () => { void renameMember(member) },
                   }, '改名') : null,
-                  !member.removedAt ? h('button', {
+                  !member.removedAt && !member.linked ? h('button', {
                     type: 'button', className: 'gc-button', disabled: busy || !changed,
                     title: '写入该成员会话，下一轮开始前生效',
                     onClick: () => { void saveMemberOptions(member) },
@@ -4141,7 +4366,16 @@ window.__ModuleLoader__.load({
         ),
         h('section', { className: 'gc-modal-section', 'aria-label': '从已有会话添加成员' },
           h('h3', { className: 'gc-subtitle' }, '从已有会话添加成员'),
-          h('p', { className: 'gc-small' }, '每次添加都会在本频道工作区建立独立副本，继承来源会话历史、角色和模型；来源会话不受影响。'),
+          h(ChoiceRow, {
+            label: textFor(ctx, 'source.mode'), value: addMode, disabled: busy,
+            onPick: mode => { if (mode !== addMode) { setSourceSessionId(''); setMemberName(''); setAddMode(mode) } },
+            options: [
+              { value: 'copy', name: textFor(ctx, 'source.copy') },
+              { value: 'direct', name: textFor(ctx, 'source.direct') },
+            ],
+          }),
+          h('p', { className: 'gc-small' }, textFor(ctx, direct ? 'source.directHint' : 'source.copyHint')),
+          direct ? h('p', { className: 'gc-small' }, textFor(ctx, 'source.directLimits')) : null,
           h('input', {
             className: 'gc-input', maxLength: 80, value: filter, disabled: busy,
             'data-gc-initial-focus': addOnly ? '' : undefined,
@@ -4177,19 +4411,20 @@ window.__ModuleLoader__.load({
               h('span', { className: 'gc-small' }, option.running ? textFor(ctx, 'source.running') : agoLabel(option.at)),
             )),
           ))) : h('p', { className: 'gc-small', style: { marginTop: 4 } },
-            groups.some(group => group.options.length) ? textFor(ctx, 'source.none') : '当前没有可添加的普通会话。'),
+            groups.some(group => group.options.length) ? textFor(ctx, 'source.none')
+              : direct ? textFor(ctx, 'source.directEmpty') : '当前没有可添加的普通会话。'),
           h('div', { className: 'gc-row' },
             h('input', {
               className: 'gc-input', maxLength: 64, value: memberName, disabled: busy,
-              placeholder: '成员名（可留空以沿用会话标题）',
+              placeholder: direct ? textFor(ctx, 'source.directName') : '成员名（可留空以沿用会话标题）',
               onChange: event => setMemberName(event.target.value),
             }),
             h('button', {
               type: 'button', className: 'gc-button gc-primary', disabled: busy || !selectedSource,
               onClick: () => { void addMember() },
-            }, '添加副本'),
+            }, direct ? textFor(ctx, 'source.directAction') : '添加副本'),
           ),
-          h(ChoiceRow, {
+          !direct && h(ChoiceRow, {
             label: '分叉时机（点选）',
             value: forkTiming, disabled: busy,
             onPick: setForkTiming,
@@ -4509,7 +4744,7 @@ window.__ModuleLoader__.load({
           error ? h('p', { className: 'gc-error gc-small', role: 'alert' }, error) : null,
           roster.error || permissions.error ? h('p', { className: 'gc-error gc-small' }, roster.error || permissions.error) : null,
           channel.rulesVersion !== 3 ? h('p', { className: 'gc-small' }, '旧频道尚未支持保存执行选项') : null,
-          h('div', { className: 'gc-member-menu-options' },
+          member.linked ? h('p', { className: 'gc-small' }, textFor(ctx, 'member.directSettings')) : h('div', { className: 'gc-member-menu-options' },
             h('label', { className: 'gc-stack' }, textFor(ctx, 'member.model'),
               h('select', {
                 value: modelKey, className: 'gc-select', 'aria-label': textFor(ctx, 'member.model'), disabled: optionsDisabled || roster.loading || Boolean(roster.error),
@@ -5768,7 +6003,7 @@ window.__ModuleLoader__.load({
             }) : null,
             settingsView ? h(ChannelSettingsDialog, {
               key: channel.id + ':' + settingsView,
-              ctx: props.ctx, channel, sessions, workspaces, channels, avatarIndexes, busy, error, run: command,
+              ctx: props.ctx, channel, workspaceId: row.workspaceId, sessions, workspaces, channels, avatarIndexes, busy, error, run: command,
               appearance, onChangeAppearance: next => setChannelAppearance(channel.id, next), background,
               addOnly: settingsView === 'add-member', onClose: () => setSettingsView(null),
             }) : null,

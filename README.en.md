@@ -6,19 +6,27 @@ Organize work across DSH sessions with group-chat channels and task tickets. Eve
 
 Create a channel in a workspace, assign work to a channel lead or individual members, track subtasks and handoffs, and collect results and files in the channel. Each member has a separate DSH session with its own model, reasoning level, and workspace permissions.
 
-[Download 0.3.4](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.4/dsh-group-mode-0.3.4.tgz) · [Changelog (Chinese)](./CHANGELOG.md)
+[Download 0.3.5](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.5/dsh-group-mode-0.3.5.tgz) · [Changelog (Chinese)](./CHANGELOG.md)
 
 ## Installation and upgrades
 
-Version `0.3.4` targets DSH `0.2.2-rc.5`. Install the supplied `dsh-group-mode-0.3.4.tgz` over the existing `dsh-group-mode` package in **Plugins → Add plugin → Install third-party plugin**. Do not uninstall or mix this package with `@local/dsh-group-mode`.
+Version `0.3.5` targets DSH `0.2.2-rc.5`. Install the supplied `dsh-group-mode-0.3.5.tgz` over the existing `dsh-group-mode` package in **Plugins → Add plugin → Install third-party plugin**. Do not uninstall or mix this package with `@local/dsh-group-mode`.
 
-After running work finishes, fully quit and restart the DSH host once. Reloading the browser does not refresh already-running agents. Reopen the same channel and ask the same temporary member to call `pwsh` with `Get-Location` on Windows. Check the actual tool result. The session and its permissions are retained; do not recreate members or raise permissions.
+After running work finishes, fully quit and restart the DSH host once. Reloading the browser does not refresh already-running agents. Reopen your existing channel to continue with its members and history. To try the new controls, open the role or session selector when creating a group, or add an existing session in channel settings.
 
 ## Create a group
 
 1. Name the channel and select a workspace. To register a different folder, use the first option in the workspace menu (**＋ 添加工作区…**).
-2. Add members and choose a lead. You can use existing DSH roles or create members by choosing a name and model. Use the channel description to share project context, working rules, or the expected output format.
+2. For each member, choose a role, pick a model, use an existing session from the selected workspace, or fork a session into an independent copy. A linked or forked member can be the lead, even if it is the only member.
 3. Send a request in the channel. Press `Enter` to send, or `Shift+Enter` or `Ctrl+Enter` to insert a line break. Select a member's name to open their session, edit their profile, or change how they run tasks.
+
+## Choosing a role or session
+
+Changing a member’s selection shows an explanation and example for that member. Expand **Which role or session should I choose?** to compare all available choices without changing the form.
+
+- **Start fresh:** choose Standard for everyday work, Add by model to pick a particular model, or the channel member preset to use the default model. PTC combines tool calls in a program; Minimal emphasizes a persistent shell; Cordis is for developing DSH plugins and inspecting the host.
+- **Start with history:** link an eligible session in the channel’s workspace to continue in the original conversation. Fork to explore another approach in a separate conversation. A fork copies conversation history, not workspace files.
+- **Keep access separate:** the role controls tool behavior, the model produces the answer, and permissions govern allowed actions. Choose read-only permissions for a reviewer who should not edit files. The lead is a separate choice.
 
 ## Assign and track work
 
@@ -46,7 +54,7 @@ Members can read their own introduction when claiming a task. The lead and the m
 
 ## Data and permissions
 
-The plugin stores channel data under `.dsh-group/channels/`, attachments under `.dsh-group/attachments/`, and discussion transcripts under `.dsh-group/discussion-turns/` in the selected workspace. References to existing workspace files leave those files in place. DSH manages member sessions. When adding a member from an existing session, you can copy that session's history. Task context is sent to the member's configured model, and file access follows DSH permissions.
+The plugin stores channel data under `.dsh-group/channels/`, attachments under `.dsh-group/attachments/`, and discussion transcripts under `.dsh-group/discussion-turns/` in the selected workspace. References to existing workspace files leave those files in place. DSH manages member sessions. Under channel settings, choose whether to link an existing session directly or create a fork. Direct linking uses the same session, not a copy: the original session must be in the channel's workspace, already used, idle, unarchived, and not a member of another channel. Removing the member does not delete that session. Use a fork if you want subsequent channel work to remain separate. Task context is sent to the member's configured model, and file access follows DSH permissions.
 
 ## Feedback
 

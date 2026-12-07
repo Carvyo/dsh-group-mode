@@ -59,24 +59,64 @@ export function rosterName(channel, value, { memberId, forkId, useSuffix = false
   return `${name} (${suffix})`
 }
 
+// Owned sessions remain reserved after removal. A direct link is only a lease:
+// its historical member ID remains on tasks, but no longer reserves the session.
+export function ownsMemberSession(member) {
+  return member.linked !== true || !member.removedAt
+}
+
 function draftMembers(members) {
-  return members.filter(member => !member.fork).map(({ id, name, preset, provider, model, reasoningEffort, permissionPreset }) => ({
+  return members.filter(member => !member.fork && !member.linked).map(({ id, name, preset, provider, model, reasoningEffort, permissionPreset }) => ({
     id, name, preset, provider, model, reasoningEffort, permissionPreset,
   }))
 }
 
-export function makeChannel(id, draft) {
+// Persist caller-supplied source intent separately from the resolved title/model/cut:
+// retrying a create must not recapture a newer history or re-lease a removed member.
+export function sourceIntent(item) {
+  if (item?.kind === undefined) return null
+  if (item.kind !== 'link' && item.kind !== 'fork') throw new Error('未知的成员添加方式')
+  if (item.timing !== undefined && !(item.kind === 'fork' && item.timing === 'now')) throw new Error('建组分叉只支持立即复制')
+  if (['preset', 'provider', 'model', 'reasoningEffort', 'permissionPreset'].some(key => item[key] != null)) throw new Error('已有会话成员不能覆盖来源设置')
+  return { kind: item.kind, sourceSessionId: text(item.sourceSessionId, '来源会话', 256),
+    name: item.name == null || item.name === '' ? null : text(item.name, '成员名', 64) }
+}
+
+export function makeChannel(id, draft, prepared = []) {
   if (!validChannelId(id)) throw new Error('频道标识无效')
   if (draft.sessionId !== anchorSessionId(id)) throw new Error('频道会话标识必须使用频道标识')
   if (typeof draft.cwd !== 'string' || !draft.cwd) throw new Error('频道工作区无效')
   const name = text(draft.name, '频道名', 80)
   if (!Array.isArray(draft.members) || !draft.members.length) throw new Error('至少选择一位成员')
-  const names = new Set()
-  const members = draft.members.map(item => {
-    const name = text(item.name, '成员名', 64)
-    const key = name.toLocaleLowerCase()
-    if (names.has(key)) throw new Error(`本频道已有「${name}」`)
-    names.add(key)
+  const intents = draft.members.map(sourceIntent)
+  const names = new Set(), sources = new Set()
+  const requestedNames = draft.members.map((item, i) => {
+    const intent = intents[i]
+    if (intent) {
+      if (sources.has(intent.sourceSessionId)) throw new Error('建组时同一来源会话只能选择一次')
+      sources.add(intent.sourceSessionId)
+    }
+    const name = intent ? intent.name : text(item.name, '成员名', 64)
+    if (name !== null) {
+      const key = name.toLocaleLowerCase()
+      if (names.has(key)) throw new Error(`本频道已有「${name}」`)
+      names.add(key)
+    }
+    return name
+  })
+  const members = draft.members.map((item, i) => {
+    let name = requestedNames[i]
+    if (intents[i]) {
+      const source = prepared[i]
+      if (!source) throw new Error('来源会话尚未验证')
+      if (!name) {
+        const base = text(source.title.slice(0, 240), '来源名称', 256)
+        name = base
+        for (let n = 2; names.has(name.toLocaleLowerCase()); n++) name = `${base} (${n})`
+        names.add(name.toLocaleLowerCase())
+      }
+      return { ...source.member, name }
+    }
     const memberId = randomUUID()
     const member = { id: memberId, sessionId: newSessionId(), name, ready: false, executionOptionsState: { status: 'saved' } }
     if (item.preset) member.preset = text(item.preset, '角色', 256)
@@ -100,7 +140,7 @@ export function makeChannel(id, draft) {
     version: 2, rulesVersion: continuousRulesVersion, id, sessionId: draft.sessionId, anchorReady: false, cwd: draft.cwd, name,
     initialSettings: {
       leaderId: leader.id, mode: initialMode, instructions: initialInstructions,
-      members: draftMembers(members),
+      members: members.map((member, i) => intents[i] ? { id: member.id, ...intents[i] } : draftMembers([member])[0]),
     },
     leaderId: leader.id, mode: initialMode, instructions: initialInstructions, members, memberForks: [],
     messages: [], tasks: [], receipts: [], discussions: [], pendingDiscussionContexts: [], leaderNotices: [], rulesRevision: 1, rulesContextIds: {},
@@ -112,12 +152,14 @@ export function matchesChannelDraft(channel, draft) {
   const requestedName = text(draft.name, '频道名', 80)
   const initial = channel.initialSettings ?? channel
   if (channel.name !== requestedName || initial.mode !== requestedMode || (initial.instructions ?? '') !== instructions(draft.instructions)) return false
-  const initialMembers = initial.members ?? channel.members.filter(member => !member.fork)
+  const initialMembers = initial.members ?? channel.members.filter(member => !member.fork && !member.linked)
   if (!Array.isArray(draft.members) || initialMembers.length !== draft.members.length) return false
   const leaderIndex = draft.leaderIndex ?? 0
   if (!Number.isSafeInteger(leaderIndex) || initialMembers[leaderIndex]?.id !== initial.leaderId) return false
   return initialMembers.every((member, index) => {
     const requested = draft.members[index]
+    const intent = sourceIntent(requested)
+    if (member.kind || intent) return !!intent && member.kind === intent.kind && member.sourceSessionId === intent.sourceSessionId && member.name === intent.name
     return requested
       && member.name === text(requested.name, '成员名', 64)
       && (member.preset ?? null) === (requested.preset ? text(requested.preset, '角色', 256) : null)
@@ -774,11 +816,12 @@ export class ChannelStore {
     if (![2, continuousRulesVersion].includes(state.rulesVersion)) throw new Error('频道规则版本不受支持')
     const sessions = new Set([state.sessionId]), members = new Set()
     for (const member of state.members) {
-      if (!member.id || typeof member.sessionId !== 'string' || !member.sessionId || members.has(member.id) || sessions.has(member.sessionId)) {
+      if (!member.id || typeof member.sessionId !== 'string' || !member.sessionId || members.has(member.id)
+        || member.sessionId === state.sessionId || (ownsMemberSession(member) && sessions.has(member.sessionId))) {
         throw new Error('频道成员与会话映射冲突')
       }
       members.add(member.id)
-      sessions.add(member.sessionId)
+      if (ownsMemberSession(member)) sessions.add(member.sessionId)
     }
     if (!state.initialSettings) {
       state.initialSettings = { leaderId: state.leaderId, mode: state.mode }

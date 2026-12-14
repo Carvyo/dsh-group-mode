@@ -88,6 +88,13 @@ window.__ModuleLoader__.load({
       .gc-member-menu .gc-member-menu-close{flex:none;margin-inline-start:auto;width:28px;padding:0;font-size:18px;line-height:1;border-color:transparent;background:transparent}
       .gc-member-menu .gc-member-menu-close:hover{background:var(--gc-tint);color:var(--gc-accent-text)}
       .gc-member-menu-body{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:10px 12px}
+      .gc-private{padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--gc-divider);overflow-wrap:anywhere}
+      .gc-private summary{cursor:pointer;color:var(--gc-accent-text);font-weight:600}
+      .gc-private textarea{margin:8px 0;resize:vertical;min-height:66px;box-sizing:border-box}
+      .gc-private .gc-small{display:block;line-height:1.5;margin-top:5px}
+      .gc-load{display:grid;gap:3px;padding:5px 9px 9px;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--gc-divider)}
+      .gc-load:last-child{border-bottom:none}
+      .gc-watch{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 0;color:var(--gc-warn);overflow-wrap:anywhere}
       .gc-member-menu-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;font-size:12px;color:var(--gc-muted)}
       .gc-member-menu-options>label:first-child{grid-column:1 / -1}
       .gc-member-menu .gc-input,.gc-member-menu .gc-select{max-width:100%;width:100%;min-width:0}
@@ -105,18 +112,45 @@ window.__ModuleLoader__.load({
         background:var(--gc-tint);color:var(--gc-accent-text);font-weight:700;
       }
       .gc-avatar{
-        width:26px;height:26px;border-radius:9px;font-size:12px;
+        width:26px;height:26px;border-radius:8px;font-size:12px;
         --gc-avatar-hue:260deg;
         --gc-avatar-ink:light-dark(oklch(0.41 0.13 var(--gc-avatar-hue)),oklch(0.84 0.13 var(--gc-avatar-hue)));
+        --gc-ring-rx:8.6;   /* viewBox 单位:圆角方进度环的圆角,随各尺寸上下文换算 */
         color:var(--gc-avatar-ink);background:color-mix(in srgb,var(--gc-avatar-ink) 22%,var(--gc-surface));
+      }
+      /* rc.5:圆角方头像铺满头像槽;进度沿同一圆角方四边与圆角前进;外框尺寸不变(点击热区不变) */
+      .gc-avatar{position:relative;background:transparent}
+      .gc-avatar-disc{
+        width:100%;height:100%;border-radius:inherit;display:inline-grid;place-items:center;
+        color:var(--gc-avatar-ink);background:color-mix(in srgb,var(--gc-avatar-ink) 22%,var(--gc-surface));
+      }
+      .gc-avatar-ring{
+        position:absolute;inset:0;width:100%;height:100%;
+        pointer-events:none;overflow:visible;
+      }
+      .gc-avatar-ring rect{fill:none;rx:var(--gc-ring-rx,9)}
+      .gc-avatar-ring .gc-ring-track{stroke:color-mix(in srgb,var(--gc-avatar-ink) 30%,transparent);stroke-width:1.6}
+      .gc-avatar-ring .gc-ring-arc{stroke:var(--gc-accent);stroke-width:2.2;stroke-linecap:round}
+      .gc-avatar-ring .gc-ring-arc.gc-ring-full{stroke:var(--gc-warn)}
+      .gc-avatar-ring .gc-ring-unknown{
+        stroke:color-mix(in srgb,var(--gc-muted) 60%,transparent);stroke-width:1.4;stroke-dasharray:2.5 3;
+      }
+      /* 用量提示:悬停与键盘聚焦都可见 */
+      .gc-usage-host{position:relative}
+      .gc-usage-host[data-gc-usage]:hover::after,
+      .gc-usage-host[data-gc-usage]:focus-visible::after{
+        content:attr(data-gc-usage);position:absolute;left:50%;bottom:calc(100% + 7px);transform:translateX(-50%);
+        padding:4px 9px;border-radius:7px;border:1px solid var(--gc-divider);background:var(--gc-surface);
+        color:var(--gc-accent-text);font-size:11px;font-weight:400;white-space:nowrap;z-index:60;pointer-events:none;
+        box-shadow:0 3px 10px var(--gc-soft-shadow);
       }
       .gc-channel-mark{width:38px;height:38px;border-radius:11px;font-size:22px}
       .gc-nav-entry .gc-channel-mark{width:20px;height:20px;border-radius:6px;font-size:14px}
       .gc-header{
-        padding:14px clamp(12px,2.5cqi,28px);border-bottom:1px solid var(--gc-divider);flex:0 0 auto;gap:14px;
+        padding:7px clamp(12px,2.5cqi,28px);border-bottom:1px solid var(--gc-divider);flex:0 0 auto;gap:8px;
         background:var(--gc-surface);
       }
-      .gc-identity{flex:1 1 170px;gap:11px}
+      .gc-identity{flex:0 1 auto;min-width:0;gap:11px}
       .gc-identity .gc-navigation-toggle{
         flex:none;display:grid;place-items:center;width:31px;min-height:30px;padding:0;background:transparent;
       }
@@ -251,7 +285,7 @@ window.__ModuleLoader__.load({
       .gc-message-meta{display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap;margin-bottom:7px}
       .gc-message-meta>.gc-badge{margin-inline-start:0}
       .gc-message-avatar{
-        position:absolute;inset-inline-start:-36px;inset-block-start:1px;width:27px;height:27px;border-radius:9px;
+        position:absolute;inset-inline-start:-36px;inset-block-start:1px;width:27px;height:27px;border-radius:9px;--gc-ring-rx:9.3;
       }
       .gc-message-avatar>.gc-avatar,.gc-message-avatar-trigger>.gc-avatar{width:100%;height:100%;border-radius:inherit}
       .gc-message-avatar-trigger{
@@ -273,13 +307,24 @@ window.__ModuleLoader__.load({
       .gc-message[data-highlighted='true']{outline:2px solid var(--gc-accent);outline-offset:2px}
       .gc-message-links .gc-link:active{background:var(--gc-tint);transform:translateY(1px)}
       .gc-jump-feedback{min-height:25px;margin:0;padding:4px 13px;color:var(--gc-accent-text);background:var(--gc-tint);font-size:12px}
-      .gc-activity-controls{display:flex;align-items:center;gap:4px;flex:none;margin-inline-start:auto}
+      /* rc.9:垂直对齐修复——移除 rc.6 遗留的 margin-top:19px,改 align-self:center,
+         让控制簇与「需求处理」共用顶栏中线;横向不动(margin-inline-start:auto 仍贴 strip 右缘),
+         成员卡靠左、按钮顺序、间距与事件均不变;窄窗换行规则不变 */
+      .gc-activity-strip{display:flex;align-items:flex-start;justify-content:flex-start;gap:6px;flex:1 1 0;min-width:0;align-self:stretch;padding:2px 0}
+      .gc-activity-controls{
+        display:flex;align-items:center;gap:4px;flex:none;align-self:center;margin-inline-start:auto;
+      }
       .gc-activity-toggle.gc-button{display:grid;place-items:center;flex:none;width:27px;min-height:30px;padding:0}
       .gc-activity-toggle .gc-roster-chevron{margin:0}
       .gc-activity-toggle[aria-expanded="true"] .gc-roster-chevron{transform:translateY(2px) rotate(225deg)}
       .gc-activity-feed{
-        display:flex;align-items:center;gap:5px;flex:0 1 auto;min-width:84px;max-width:min(24cqi,340px);
+        display:grid;grid-template-rows:repeat(2,auto);grid-auto-flow:column;grid-auto-columns:max-content;
+        align-items:stretch;gap:4px 6px;flex:0 1 auto;min-width:0;
         overflow-x:auto;overscroll-behavior-inline:contain;padding:3px;scrollbar-width:thin;
+      }
+      /* 状态文本只收缩省略,头像/姓名/状态点不被挤掉;完整内容悬停读 title */
+      .gc-activity-feed .gc-live-status{
+        display:inline-block;max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;
       }
       .gc-activity-feed[hidden],.gc-activity-feed>.gc-roster-item[hidden]{display:none}
       .gc-activity-feed>.gc-roster-item{flex:none}
@@ -289,7 +334,7 @@ window.__ModuleLoader__.load({
         background:var(--gc-tint);border-color:var(--gc-user-border);
       }
       .gc-activity-feed .gc-activity-member:hover{border-color:var(--gc-accent)}
-      .gc-activity-feed .gc-avatar{width:18px;height:18px;border-radius:5px;font-size:10px}
+      .gc-activity-feed .gc-avatar{width:18px;height:18px;border-radius:6px;font-size:10px;--gc-ring-rx:9.3}
       .gc-activity-feed .gc-activity-person{display:flex;align-items:center;gap:4px}
       .gc-activity-feed .gc-activity-person>strong{max-width:75px;flex:none}
       .gc-activity-feed .gc-roster-chevron{display:none}
@@ -329,7 +374,7 @@ window.__ModuleLoader__.load({
       @container gc-reading (max-width:1130px){
         .gc-header .gc-identity{width:100%;flex-wrap:wrap;row-gap:3px}
         .gc-header .gc-header-main{flex:1}
-        .gc-activity-feed{flex:1 0 100%;max-width:none}
+
       }
       @container gc-reading (max-width:980px){
         .gc-activity-trigger .gc-activity-label{display:none}
@@ -545,6 +590,11 @@ window.__ModuleLoader__.load({
         color:var(--gc-ink);border:1px solid var(--gc-border);border-radius:10px;box-shadow:0 8px 24px var(--gc-shadow);
       }
       .gc-receipt-action{width:auto;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .gc-button.gc-current{display:flex;align-items:center;gap:6px;max-width:min(36vw,400px);min-width:0;white-space:nowrap;font-size:13px;
+        background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2)}
+      .gc-current span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+      .gc-current span:first-child{flex:none;max-width:min(12vw,144px);font-weight:600}
+      .gc-current b{flex:none;font-weight:500;color:var(--dsw-alias-state-business-primary)}
       .gc-lineage,.gc-handoff-chain{border-inline-start:2px solid var(--gc-border);margin:9px 0;padding-inline-start:10px}
       .gc-lineage-row{margin:8px 0}
       .gc-strip{
@@ -598,6 +648,14 @@ window.__ModuleLoader__.load({
       .gc-tree-info .gc-badge{margin-inline-start:0}
       .gc-tree-actions{justify-content:flex-start}
       .gc-tree-actions .gc-button{font-size:11px}
+      .gc-follow{padding:9px 10px;margin-top:7px;border-radius:9px;background:var(--gc-tint);overflow-wrap:anywhere}
+      .gc-follow textarea{width:100%;min-height:56px;resize:vertical;box-sizing:border-box}
+      .gc-follow .gc-task-actions{align-items:center;margin-top:0}
+      .gc-follow .gc-select{max-width:100%;width:auto}
+      .gc-follow .gc-small{line-height:1.55}
+      .gc-revisions{padding:6px 0;overflow-wrap:anywhere}
+      .gc-revisions summary{cursor:pointer;color:var(--gc-accent-text)}
+      .gc-revisions p{margin:4px 0;white-space:pre-wrap}
       .gc-tree-branches{margin-block-start:6px;border-inline-start:1px solid var(--gc-border);padding-inline-start:10px}
       .gc-tree-branches[data-depth]:not([data-depth="0"]):not([data-depth="1"]):not([data-depth="2"]){padding-inline-start:4px}
       .gc-tree-branches>.gc-tree-row{margin-block:4px;border-color:var(--gc-divider);background:var(--gc-panel)}
@@ -665,7 +723,7 @@ window.__ModuleLoader__.load({
         .gc-sidebar .gc-add-member{grid-column:2;grid-row:2;width:auto;margin:0}
         .gc-sidebar-label{display:none}
         .gc-nav-entry,.gc-roster-entry{width:auto;max-width:155px;flex:none;min-height:26px;padding:2px 5px}
-        .gc-roster-entry .gc-avatar{width:19px;height:19px}
+        .gc-roster-entry .gc-avatar{width:19px;height:19px;border-radius:6px;--gc-ring-rx:8.8}
         .gc-shell-narrow{flex-direction:column}
         .gc-header{padding:8px 10px;gap:5px}
         .gc-identity{flex:0 1 auto}
@@ -740,7 +798,7 @@ window.__ModuleLoader__.load({
         border-block-end:1px solid var(--gc-divider);
       }
       .gc-wrap[data-appearance="focus"] .gc-message-meta:has(>.gc-message-avatar){margin-inline-start:-35px}
-      .gc-wrap[data-appearance="focus"] .gc-message-avatar{position:relative;inset:auto;flex:none;border-radius:6px}
+      .gc-wrap[data-appearance="focus"] .gc-message-avatar{position:relative;inset:auto;flex:none;border-radius:6px;--gc-ring-rx:6.2}
       .gc-wrap[data-appearance="focus"] .gc-message[data-kind="assignment"]{background:var(--gc-tint);border-inline-start:2px solid var(--gc-accent)}
       .gc-wrap[data-appearance="focus"] .gc-message[data-kind="result"]{border-inline-start:2px solid var(--gc-ok)}
       .gc-wrap[data-appearance="focus"] .gc-message[data-kind="question"]:not([data-question-closed]){
@@ -971,6 +1029,25 @@ window.__ModuleLoader__.load({
     const LOCALE_NS = 'groupChannel'
     const dictionaries = {
       zh: {
+        'follow.thread': '继续讨论', 'follow.revise': '变更原单', 'follow.post': '发到频道', 'follow.save': '下达变更',
+        'follow.public': '频道公开 · 只与组长讨论此单，不改要求、不新建任务',
+        'follow.target': '原单 v{version} · {name} · 变更在任务详情可见，不会撤销已执行的操作',
+        'follow.threadLabel': '原单讨论', 'follow.append': '补充要求', 'follow.replace': '修改要求（替换）', 'follow.priority': '待办优先级',
+        'follow.high': '优先', 'follow.normal': '普通', 'follow.low': '稍后', 'follow.history': '原始要求及变更记录',
+        'follow.saved': '变更已保存', 'follow.received': '成员已收到', 'follow.confirmed': '成员已确认', 'follow.pause': '组长暂停',
+        'follow.resume': '组长恢复', 'follow.cancel': '组长取消', 'follow.keep': '保持暂停', 'follow.unsent': '未进入收件箱',
+        'follow.fresh': '独立新需求请使用下方频道输入框。', 'follow.close': '关闭编辑', 'follow.changed': '原单已更新，请核对新版本后重新编辑。',
+        'dm.title': '私聊补充指令 · 仅发给{member}',
+        'dm.hint': '运行时插话，空闲时普通私聊。不发到频道；同一会话的模型能看到内容。',
+        'dm.send': '发送私聊', 'dm.pending': '发送中…', 'dm.steer': '已提交插话给{member}', 'dm.queue': '已提交私聊给{member}',
+        'dm.fail': '未能确认发送，请先核对成员会话', 'dm.changed': '未发送，请重新确认收件成员',
+        'load.name': '成员负载', 'load.idle': '空闲', 'load.busy': '忙碌', 'load.unknown': '未知',
+        'load.tasks': '{state} · 执行 {running} · 排队 {queued} · 余量 {left}', 'load.last': '最近交付：{time}',
+        'watch.label': '已停未交付', 'watch.action': '检查并恢复', 'watch.note': '请先核对已有产出，恢复后由原成员继续，外部操作可能重复。',
+        'watch.reason': '第 {turn} 轮已结束（{reason}），未收到频道结果。', 'watch.resume': '已核对，请继续原任务，不要重复已有操作。',
+        'current.title': '回到频道「{channel}」· {status} · {goal}', 'current.children': '等待子任务', 'current.dependency': '等待前置任务',
+        'avatar.usage': '上下文 {used} / {window} · {pct}%',
+        'avatar.usageUnknown': '上下文用量未知',
         'panel.label': '频道',
         'composer.hint': 'Enter 发送 · Shift 或 Ctrl+Enter 换行',
         'receipt.newest': '默认显示最新一条任务（按最近活动排序）',
@@ -1104,7 +1181,7 @@ window.__ModuleLoader__.load({
         'activity.tool': '正在调用 {name}',
         'activity.approval': '等待审批',
         'activity.processing': '正在处理',
-        'activity.suspected': '疑似异常',
+        'activity.suspected': '长时间思考',
         'task.pause': '暂停任务',
         'task.resend': '重发任务',
         'task.manuallyPaused': '已暂停',
@@ -1119,6 +1196,7 @@ window.__ModuleLoader__.load({
         'activity.planning': '正在讨论分工',
         'activity.close': '关闭成员动态',
         'activity.live': '实时成员动态',
+        'activity.idle': '空闲',
         'activity.idleShort': '暂无动态',
         'activity.collapse': '收起成员动态',
         'activity.expand': '展开成员动态',
@@ -1211,6 +1289,25 @@ window.__ModuleLoader__.load({
         'history.title': '频道「{channel}」的任务历史',
       },
       en: {
+        'follow.thread': 'Continue discussion', 'follow.revise': 'Update task', 'follow.post': 'Post to channel', 'follow.save': 'Apply update',
+        'follow.public': 'Public discussion with the lead. No new task or change to the requirements.',
+        'follow.target': 'Task v{version} · {name} · Changes are visible in task details and cannot undo previous actions.',
+        'follow.threadLabel': 'Task discussion', 'follow.append': 'Add requirements', 'follow.replace': 'Replace requirements', 'follow.priority': 'Queue priority',
+        'follow.high': 'High', 'follow.normal': 'Normal', 'follow.low': 'Low', 'follow.history': 'Original requirements and revisions',
+        'follow.saved': 'Change saved', 'follow.received': 'Received', 'follow.confirmed': 'Confirmed', 'follow.pause': 'Lead paused', 'follow.resume': 'Lead resumed',
+        'follow.cancel': 'Lead cancelled', 'follow.keep': 'Keep paused', 'follow.unsent': 'Not delivered to inbox',
+        'follow.fresh': 'Use the channel composer for new work.', 'follow.close': 'Close editor', 'follow.changed': 'Task changed. Review the new version before editing.',
+        'dm.title': 'Private note to {member} only',
+        'dm.hint': 'Steer a running turn or send a regular private message. Not posted to the channel; visible to this session’s model.',
+        'dm.send': 'Send privately', 'dm.pending': 'Sending…', 'dm.steer': 'Steer submitted to {member}', 'dm.queue': 'Message submitted to {member}',
+        'dm.fail': 'Delivery unconfirmed. Check the member chat first.', 'dm.changed': 'Not sent. Check the recipient again.',
+        'load.name': 'Member workload', 'load.idle': 'Idle', 'load.busy': 'Busy', 'load.unknown': 'Unknown',
+        'load.tasks': '{state} · Active {running} · Queued {queued} · Free {left}', 'load.last': 'Last delivery: {time}',
+        'watch.label': 'Stopped without delivery', 'watch.action': 'Check and resume', 'watch.note': 'Check existing output first. The original member may repeat external actions.',
+        'watch.reason': 'Turn {turn} ended ({reason}) without a channel result.', 'watch.resume': 'Output checked. Continue the original task without repeating existing work.',
+        'current.title': 'Return to “{channel}” · {status} · {goal}', 'current.children': 'Waiting for subtasks', 'current.dependency': 'Waiting for dependencies',
+        'avatar.usage': 'Context {used} / {window} · {pct}%',
+        'avatar.usageUnknown': 'Context usage unknown',
         'panel.label': 'Channels',
         'composer.hint': 'Enter sends · Shift+Enter or Ctrl+Enter breaks a line',
         'receipt.newest': 'Shows the newest task first (sorted by last activity)',
@@ -1344,7 +1441,7 @@ window.__ModuleLoader__.load({
         'activity.tool': 'Running {name}',
         'activity.approval': 'Waiting for approval',
         'activity.processing': 'Processing',
-        'activity.suspected': 'Possibly stalled',
+        'activity.suspected': 'Still thinking',
         'task.pause': 'Pause task',
         'task.resend': 'Resend task',
         'task.manuallyPaused': 'Paused',
@@ -1359,6 +1456,7 @@ window.__ModuleLoader__.load({
         'activity.planning': 'Planning assignments',
         'activity.close': 'Close member activity',
         'activity.live': 'Live member activity',
+        'activity.idle': 'Idle',
         'activity.idleShort': 'No activity',
         'activity.collapse': 'Collapse member activity',
         'activity.expand': 'Expand member activity',
@@ -1766,7 +1864,7 @@ window.__ModuleLoader__.load({
       const [state, setState] = React.useState({ presets: [], models: [], loading: true, error: '' })
       React.useEffect(() => {
         let alive = true
-        Promise.all([ctx.remote.agentPresets.list(), ctx.remote.session.modelCatalog()]).then(([presetsResult, modelResult]) => {
+        Promise.all([ctx.remote.agentPresets.list(), ctx.remote.models.catalog()]).then(([presetsResult, modelResult]) => {
           if (!presetsResult.ok) throw remoteError(presetsResult)
           if (!modelResult.ok) throw remoteError(modelResult)
           const presets = presetsResult.value.presets.filter(row => !row.broken && row.id !== 'group-channel')
@@ -3331,6 +3429,12 @@ window.__ModuleLoader__.load({
       )))
     }
 
+    function stoppedAttempt(task) {
+      const attempt = task.attempts?.at(-1)
+      return ['paused','waiting'].includes(task.status) && !task.manualPause && !task.waitingForChildren
+        && attempt?.status === 'interrupted' && attempt.stopped?.noticeId === attempt.noticeId ? attempt.stopped : null
+    }
+
     function TaskAnswer({ ctx, channel, task, busy, run, answers, setDraftAnswer, answerIds }) {
       const answerRef = React.useRef(null)
       const pendingAnswerCaret = React.useRef(null)
@@ -3376,7 +3480,10 @@ window.__ModuleLoader__.load({
       }
       return h('div', { className: 'gc-answer-panel' },
         h('strong', null, '成员提问：', question.text),
-        Array.isArray(question?.options) && question.options.length ? h('div', { className: 'gc-choices', 'aria-label': textFor(ctx, 'answer.title') },
+          stoppedAttempt(task) && question.interruptedNoticeId ? h('div', { className: 'gc-watch gc-small' },
+            textFor(ctx, 'watch.note'), h('button', { type: 'button', className: 'gc-button gc-recover', disabled: busy || Boolean(draft),
+              onClick: () => { void postAnswer(textFor(ctx, 'watch.resume')) } }, textFor(ctx, 'watch.action'))) : null,
+          Array.isArray(question?.options) && question.options.length ? h('div', { className: 'gc-choices', 'aria-label': textFor(ctx, 'answer.title') },
           question.options.map((option, index) => h('button', {
             key: index, type: 'button', className: 'gc-button', disabled: busy,
             onClick: () => { void postAnswer(String(option)) },
@@ -3593,10 +3700,11 @@ window.__ModuleLoader__.load({
           key: item.id, ctx, channel, discussion: item,
         })),
         h('div', { className: 'gc-task-actions' },
+          retryable && stoppedAttempt(task) ? h('span', { className: 'gc-small' }, textFor(ctx, 'watch.note')) : null,
           retryable ? h('button', {
             type: 'button', className: 'gc-button', disabled: busy || stopping,
-            onClick: () => { void run({ op: 'retry', taskId: task.id }) },
-          }, structural ? '重试任务' : textFor(ctx, 'task.resend')) : null,
+            onClick: () => { void run({ op: 'retry', taskId: task.id, noticeId: task.attempts?.at(-1)?.noticeId ?? null }) },
+          }, structural ? '重试任务' : textFor(ctx, stoppedAttempt(task) ? 'watch.action' : 'task.resend')) : null,
           stopping ? h('span', { className: 'gc-small', role: 'status' }, textFor(ctx, 'task.stopping')) : null,
           ACTIVE_STATUS.includes(task.status) ? h(React.Fragment, null,
             h('input', {
@@ -3709,8 +3817,60 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function revisionLabel(ctx, item) {
+      return textFor(ctx, item.confirmedAt ? 'follow.confirmed' : item.receivedAt ? 'follow.received' : 'follow.saved')
+    }
+
+    function TaskFollow({ ctx, task, channel, editor, close, run, busy }) {
+      const [draft, setDraft] = React.useState('')
+      const [action, setAction] = React.useState('append')
+      const [priority, setPriority] = React.useState(task.priority ?? 0)
+      const token = React.useRef(null)
+      const discussion = editor.mode === 'thread'
+      const form = React.useRef(null)
+      React.useLayoutEffect(() => {
+        const element = form.current
+        element.querySelector('textarea,select')?.focus({ preventScroll: true })
+        element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }, [])
+      const stale = !discussion && editor.version !== (task.taskVersion ?? 1)
+      const label = key => textFor(ctx, 'follow.' + key)
+      const priorityMode = !discussion && action === 'priority'
+      const send = async () => {
+        if (busy || stale) return
+        const payload = discussion ? { op: 'thread', taskId: task.id, text: draft.trim() }
+          : { op: 'revise', channel_id: channel.id, task_id: task.id, member_id: task.memberId, version: editor.version, action,
+            ...(priorityMode ? { priority } : { instruction: draft.trim() }) }
+        const key = JSON.stringify(payload)
+        if (token.current?.key !== key) token.current = { id: crypto.randomUUID(), key }
+        if (await run({ ...payload, [discussion ? 'id' : 'operation_id']: token.current.id })) close()
+      }
+      return h('div', { className: 'gc-follow gc-stack', ref: form },
+        h('strong', null, discussion ? label('public') : textFor(ctx, 'follow.target', { version: editor.version, name: memberOf(channel, task.memberId)?.name })),
+        !discussion ? h('div', { className: 'gc-task-actions' },
+          h('select', { className: 'gc-select', 'aria-label': label('revise'), value: action, disabled: busy || stale,
+            onChange: e => setAction(e.target.value) }, ['append','replace',...(task.status === 'queued' ? ['priority'] : [])]
+              .map(key => h('option', { key, value: key }, label(key)))),
+          priorityMode ? h('select', { className: 'gc-select', 'aria-label': label('priority'), value: priority,
+            disabled: busy || stale, onChange: e => setPriority(Number(e.target.value)) },
+            ['high','normal','low'].map((key,i) => h('option', { key, value: 1-i }, label(key)))) : null) : null,
+        !priorityMode ? h('textarea', { rows: 2, className: 'gc-input', 'aria-label': label(discussion ? 'threadLabel' : action),
+          value: draft, maxLength: 8000, disabled: busy || stale, onChange: e => setDraft(e.target.value) }) : null,
+        h('div', { className: 'gc-task-actions' },
+          h('button', { type: 'button', className: 'gc-button gc-primary', onClick: send,
+            disabled: busy || stale || (priorityMode ? task.status !== 'queued' : !draft.trim()) }, label(discussion ? 'post' : 'save')),
+          h('button', { type: 'button', className: 'gc-button', onClick: close, disabled: busy }, label('close')),
+          h('span', { className: 'gc-small', role: 'status' }, label(stale ? 'changed' : 'fresh'))))
+    }
+
     function TaskTreeRow({ task, tree, treeUi, detailProps, archived, now, depth = 0 }) {
       const { ctx, channel, busy } = detailProps
+      const [editor, setEditor] = React.useState(null)
+      const canFollow = !archived && channel.rulesVersion === 3 && ACTIVE_STATUS.includes(task.status)
+      const editable = canFollow && !task.discussionId && !task.planningStage && !['request','discussion','submission'].includes(task.kind)
+      const change = task.revisions?.findLast(r => ['replace','append'].includes(r.action))
+      const follow = mode => h('button', { type: 'button', className: 'gc-button', disabled: busy, 'aria-expanded': editor?.mode === mode,
+        onClick: () => setEditor(editor?.mode === mode ? null : { mode, version: task.taskVersion ?? 1 }) }, textFor(ctx, 'follow.' + mode))
       const children = tree.children.get(task.id) ?? []
       const active = archived ? children : children.filter(child => tree.active.has(child.id))
       const ended = archived ? [] : children.filter(child => !tree.active.has(child.id))
@@ -3726,7 +3886,8 @@ window.__ModuleLoader__.load({
       const waits = task.status === 'paused' && !task.error && task.blockedBy?.length
       const status = !archived && (waits || CLOSED_STATUS.includes(task.status) && tree.active.has(task.id))
         ? (task.kind === 'submission' ? '等待结果' : '等待前置工作')
-        : task.status === 'paused' && task.manualPause ? textFor(ctx, 'task.manuallyPaused') : statusLabel(task.status)
+        : task.status === 'paused' && task.manualPause ? textFor(ctx, task.manualPause.by === 'leader' ? 'follow.pause' : 'task.manuallyPaused')
+          : task.waitingForChildren ? textFor(ctx, 'current.children') : statusLabel(task.status)
       const suspected = task.status === 'delivering' && suspectedActivity(detailProps.activities?.get(task.noticeId), now)
       const discussion = (channel.discussions ?? []).find(item => item.taskId === task.id)
       const timing = archived ? null : taskTiming(channel, task, attemptsOf(channel, task), now)
@@ -3750,6 +3911,9 @@ window.__ModuleLoader__.load({
               h('span', { className: 'gc-dot', style: { background: statusTone(task.status) } }),
               h('span', { className: 'gc-small' }, [owner, rowKind].filter(Boolean).join(' · ') || '成员'),
               h('span', { className: 'gc-badge gc-task-status', 'data-status': task.status }, status),
+              task.taskVersion ? h('span', { className: 'gc-badge gc-version' }, `v${task.taskVersion}`, change ? ' · ' + revisionLabel(ctx, change) : '') : null,
+              task.priority && task.status === 'queued' ? h('span', { className: 'gc-badge' }, textFor(ctx, task.priority > 0 ? 'follow.high' : 'follow.low')) : null,
+              task.status === 'paused' && task.attempts?.at(-1)?.beforeInbox ? h('span', { className: 'gc-badge' }, textFor(ctx, 'follow.unsent')) : null,
               suspected ? h('span', { className: 'gc-badge gc-suspect', 'data-gc-suspect': 'task' },
                 textFor(ctx, 'activity.suspected')) : null,
               progress ? h('span', { className: 'gc-badge', 'data-gc-submission-progress': progress }, progress) : null,
@@ -3760,6 +3924,10 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('div', { className: 'gc-tree-actions' },
+            canFollow ? follow('thread') : null,
+            editable ? follow('revise') : null,
+            canFollow && task.status === 'paused' && task.manualPause?.by === 'leader' ? h('button', { type: 'button', className: 'gc-button', disabled: busy,
+              onClick: () => { void detailProps.run({ op: 'pause', taskId: task.id, noticeId: null }) } }, textFor(ctx, 'follow.keep')) : null,
             children.length ? h('button', {
               type: 'button', className: 'gc-button', 'aria-expanded': open,
               'aria-controls': id + '-branches', onClick: () => treeUi.toggleBranch(task.id),
@@ -3778,6 +3946,11 @@ window.__ModuleLoader__.load({
             }, archived ? (details ? '收起' : '展开记录') : (details ? '收起详情' : '展开详情')),
           ),
         ),
+        editor && canFollow ? h(TaskFollow, { key: channel.id + task.id + editor.mode, ctx, channel, task, editor, busy, run: detailProps.run, close: () => setEditor(null) }) : null,
+        details && task.revisions?.length ? h('details', { className: 'gc-revisions' }, h('summary', null, textFor(ctx, 'follow.history')),
+          h('p', null, task.originalInstruction ?? task.instruction), task.revisions.map(item => h('p', { key: item.key },
+            `v${item.version} · ${item.by.name} · ${textFor(ctx, 'follow.' + item.action)} · ${timeLabel(item.at)}`,
+            item.instruction ? ` · ${revisionLabel(ctx,item)}\n${item.instruction}` : item.priority != null ? ` · ${item.priority}` : ''))) : null,
         open && children.length ? h('div', { className: 'gc-tree-branches', id: id + '-branches', 'data-depth': depth },
           active.map(branch),
           ended.length ? h('button', {
@@ -3787,6 +3960,8 @@ window.__ModuleLoader__.load({
           showEnded ? ended.map(branch) : null,
         ) : null,
         treeUi.turnsOpen[task.id] && discussion && !details ? h(DiscussionDetails, { ctx, channel, discussion }) : null,
+        !archived && stoppedAttempt(task) ? h('div', { className: 'gc-watch gc-small', role: 'status' },
+          h('strong', null, textFor(ctx, 'watch.label')), textFor(ctx, 'watch.reason', stoppedAttempt(task))) : null,
         !archived ? h(TaskAnswer, { ...detailProps, task }) : null,
         details ? h('div', { className: 'gc-tree-detail', id: id + '-details', 'data-gc-tree-detail': mode },
           h(TaskDetail, { ...detailProps, task }),
@@ -3799,7 +3974,7 @@ window.__ModuleLoader__.load({
       const treeUi = useTaskTreeState({ tree, taskJump, archived: false })
       const ordered = tree.activeRoots.slice().sort((left, right) => {
         const priority = row => ACTIVE_STATUS.includes(row.status) ? ACTIVE_STATUS.indexOf(row.status) : ACTIVE_STATUS.length
-        return priority(left) - priority(right)
+        return priority(left) - priority(right) || (left.status === 'queued' ? queueOrder(left, right) : 0)
       })
       const now = useNow(ordered.length > 0)
       const suspected = (props.channel.tasks ?? []).some(task => task.status === 'delivering'
@@ -3810,6 +3985,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'gc-strip-head' },
           h('div', { className: 'gc-strip-counts' },
             h('strong', null, '进行中任务 ' + ordered.length),
+            props.channel.tasks.some(stoppedAttempt) ? h('span', { className: 'gc-badge gc-suspect' }, textFor(props.ctx, 'watch.label')) : null,
             ordered.length ? h('span', { className: 'gc-small' }, statusSummary(ordered)) : null,
             suspected ? h('span', { className: 'gc-badge gc-suspect', 'data-gc-suspect': 'task-list' },
               textFor(props.ctx, 'activity.suspected')) : null,
@@ -3865,6 +4041,11 @@ window.__ModuleLoader__.load({
       )))
     }
 
+    function queueOrder(a,b) {
+      const rank = row => (row.expedite ? 10 : 0) + (row.priority ?? 0)
+      return rank(b) - rank(a) || a.at - b.at
+    }
+
     function ChannelHeaderReceipts(props) {
       const sessions = props.useSessions(value => value)
       const workspaces = props.useWorkspaces(value => value)
@@ -3881,7 +4062,17 @@ window.__ModuleLoader__.load({
         return row.channel.tasks.flatMap((task, index) => byMember.has(task.memberId) && taskHasReceipt(task)
           ? [{ row, member: byMember.get(task.memberId), task, index }] : [])
       })
-      if (!available.length) return null
+      const priority = ['delivering', 'queued', 'waiting', 'paused']
+      const current = channels.rows.flatMap(({ channel, error }) => {
+        if (!channel || error) return []
+        const member = activeMembers(channel).find(m => m.sessionId === props.sessionId)
+        if (!member) return []
+        return channel.tasks.filter(t => t.memberId === member.id && priority.includes(t.status)
+          && !(t.treeRootId && (['request','submission'].includes(t.kind) || t.kind === 'discussion' && !t.planningStage)))
+          .map(task => ({ task, channel }))
+      }).sort((a,b) => priority.indexOf(a.task.status) - priority.indexOf(b.task.status)
+        || (a.task.status === 'queued' ? queueOrder(a.task, b.task) : b.task.at - a.task.at))[0]
+      if (!available.length && !current) return null
       // The source jump starts on the newest task: last activity first, then the
       // order the task was created, so records without timestamps keep the order.
       const newest = available.slice().sort((left, right) => {
@@ -3891,14 +4082,23 @@ window.__ModuleLoader__.load({
         return right.index - left.index
       })
       const selected = newest.find(value => value.task.id === selectedTask?.id) || newest[0]
+      const task = current?.task
+      const goal = task && taskGoal(current.channel, task)
+      const status = task && (stoppedAttempt(task) ? textFor(props.ctx, 'watch.label')
+        : task.manualPause ? textFor(props.ctx, 'task.manuallyPaused') : task.waitingForChildren ? textFor(props.ctx, 'current.children')
+        : task.status === 'paused' && task.blockedBy?.length ? textFor(props.ctx, 'current.dependency') : statusLabel(task.status))
       return h(React.Fragment, null,
-        h('button', {
+        current ? h('button', { type: 'button', className: 'gc-button gc-current',
+          title: textFor(props.ctx, 'current.title', { channel: current.channel.name, goal, status }),
+          onClick: () => openChannelSession(props.ctx, current.channel, task.sourceId || task.requestId),
+        }, h('span', null, '↩ ' + current.channel.name), h('b', null, status), h('span', null, goal)) : null,
+        selected ? h('button', {
           type: 'button',
           className: 'gc-button gc-receipt-action',
           title: '查看来自频道的任务与交办来源',
           onClick: () => { setSelectedTask(selected.task); setOpen(true) },
-        }, `频道任务来源 · ${available.length}`),
-        open ? h(TaskReceiptDialog, {
+        }, `频道任务来源 · ${available.length}`) : null,
+        open && selected ? h(TaskReceiptDialog, {
         ctx: props.ctx,
         channel: selected.row.channel,
           task: selected.task,
@@ -4277,7 +4477,7 @@ window.__ModuleLoader__.load({
               return h('div', { key: member.id, className: 'gc-member-admin', role: 'group', 'aria-label': member.name },
                 h('div', null,
                   h('div', { className: 'gc-row gc-member-admin-title' },
-                    h(MemberAvatar, { name: member.name, index: avatarIndexes.get(member.id) }),
+                    h(MemberAvatar, { name: member.name, index: avatarIndexes.get(member.id), usage: member.usage }),
                     h('input', {
                       className: 'gc-input', value: renameDrafts[member.id] ?? member.name, maxLength: 64,
                       disabled: busy || Boolean(member.removedAt),
@@ -4572,6 +4772,37 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function LoadPanel({ ctx, channel, members, renderMember }) {
+      const [loads, setLoads] = React.useState({})
+      React.useEffect(() => {
+        let active = true, timer
+        const refresh = async () => {
+          let data = {}
+          try {
+            const reply = await runCommand(ctx, channel.sessionId, { op: 'member-loads', channelId: channel.id })
+            data = JSON.parse(reply.text)
+          } catch { /* Do not turn a missing snapshot into zero load. */ }
+          if (!active) return
+          setLoads(data)
+          timer = setTimeout(refresh, 4000)
+        }
+        void refresh()
+        return () => { active = false; clearTimeout(timer) }
+      }, [ctx, channel.id, channel.sessionId])
+      const unknown = textFor(ctx, 'load.unknown')
+      return h('div', { className: 'gc-activity-list' },
+        h('strong', { className: 'gc-small' }, textFor(ctx, 'load.name')),
+        members.map(member => {
+          const load = loads[member.id]
+          return h(React.Fragment, { key: member.id }, renderMember(member),
+            h('div', { className: 'gc-load gc-small' },
+              h('span', null, textFor(ctx, 'load.tasks', { state: textFor(ctx, 'load.' + (load?.state ?? 'unknown')),
+                running: load?.executing ?? unknown, queued: load?.queued ?? unknown,
+                left: load?.remainingTokens == null ? unknown : load.remainingTokens.toLocaleString() + ' tokens' })),
+              h('span', null, textFor(ctx, 'load.last', { time: load?.lastDeliveryAt ? new Date(load.lastDeliveryAt).toLocaleString() : unknown }))))
+        }))
+    }
+
     function ChannelActivity({ ctx, channel, activities, members, avatarIndexes, busy, error, run, collapsed, onToggle }) {
       const { trigger, popover, id, open } = useAnchoredPopover('below')
       const tasks = channel.tasks ?? []
@@ -4614,7 +4845,7 @@ window.__ModuleLoader__.load({
         const detail = activity.get(member.id)
         const status = detail?.task
           ? h(MemberActivityStatus, { ctx, phase: detail.phase, now })
-          : detail?.label
+          : detail?.label ?? (compact ? textFor(ctx, 'activity.idle') : null)
         return h(MemberMenu, {
           key: member.id, ctx, channel, member, avatarIndex: avatarIndexes.get(member.id), busy, error, run,
           activity: { status, title: detail?.title ?? detail?.label, compact, suspected: suspectedActivity(detail?.phase, now) },
@@ -4622,28 +4853,34 @@ window.__ModuleLoader__.load({
         })
       }
       return h(React.Fragment, null,
-        h('div', { className: 'gc-activity-controls' },
-          h('button', {
-            ref: trigger, type: 'button', className: 'gc-button gc-activity-trigger', popoverTarget: id,
-            'aria-label': label, 'aria-description': summary, 'aria-controls': id, 'aria-expanded': open,
-            'data-active': count > 0, title: label + ' · ' + summary,
+        // 常驻条:控制簇(展开/收起 + 成员动态)水平居中,位置不随模式与成员数变化;
+        // 两行平铺成员区在其下,仅该区域横向滚动,控制按钮不会被卷走。
+        // rc.7:整组左对齐,DOM 顺序即视觉顺序:成员卡 → 展开/收起 → 成员动态
+        h('div', { className: 'gc-activity-strip' },
+          h('section', {
+            id: feedId, className: 'gc-activity-feed', hidden: collapsed, 'aria-label': textFor(ctx, 'activity.live'),
           },
-            h('span', { className: 'gc-activity-icon', 'aria-hidden': true }),
-            h('span', { className: 'gc-activity-label' }, label),
-            count ? h('span', { className: 'gc-badge', 'aria-hidden': true }, count > 99 ? '99+' : count) : null,
-            suspected && collapsed ? h('span', { className: 'gc-badge gc-suspect', 'data-gc-suspect': 'member-list' },
-              textFor(ctx, 'activity.suspected')) : null,
+            // 只要有在组成员就不渲染「暂无动态」占位;零成员频道才提示。
+            !collapsed && !members.length ? h('span', { className: 'gc-small' }, textFor(ctx, 'activity.idleShort')) : null,
+            !collapsed ? members.map(member => renderMember(member, true)) : null,
           ),
-          h('button', {
-            type: 'button', className: 'gc-button gc-activity-toggle',
-            title: toggleLabel, 'aria-label': toggleLabel, 'aria-controls': feedId, 'aria-expanded': !collapsed, onClick: onToggle,
-          }, h('span', { className: 'gc-roster-chevron', 'aria-hidden': true })),
-        ),
-        h('section', {
-          id: feedId, className: 'gc-activity-feed', hidden: collapsed, 'aria-label': textFor(ctx, 'activity.live'),
-        },
-          !collapsed && !count ? h('span', { className: 'gc-small' }, textFor(ctx, 'activity.idleShort')) : null,
-          !collapsed ? members.map(member => renderMember(member, true)) : null,
+          h('div', { className: 'gc-activity-controls' },
+            h('button', {
+              type: 'button', className: 'gc-button gc-activity-toggle',
+              title: toggleLabel, 'aria-label': toggleLabel, 'aria-controls': feedId, 'aria-expanded': !collapsed, onClick: onToggle,
+            }, h('span', { className: 'gc-roster-chevron', 'aria-hidden': true })),
+            h('button', {
+              ref: trigger, type: 'button', className: 'gc-button gc-activity-trigger', popoverTarget: id,
+              'aria-label': label, 'aria-description': summary, 'aria-controls': id, 'aria-expanded': open,
+              'data-active': count > 0, title: label + ' · ' + summary,
+            },
+              h('span', { className: 'gc-activity-icon', 'aria-hidden': true }),
+              h('span', { className: 'gc-activity-label' }, label),
+              count ? h('span', { className: 'gc-badge', 'aria-hidden': true }, count > 99 ? '99+' : count) : null,
+              suspected ? h('span', { className: 'gc-badge gc-suspect', 'data-gc-suspect': 'member-list' },
+                textFor(ctx, 'activity.suspected')) : null,
+            ),
+          ),
         ),
         h('section', { id, ref: popover, className: 'gc-activity-panel', role: 'region', popover: 'auto', 'aria-label': label },
           open ? h(React.Fragment, null,
@@ -4654,10 +4891,7 @@ window.__ModuleLoader__.load({
                 title: textFor(ctx, 'activity.close'), onClick: () => popover.current.hidePopover(),
               }, '×'),
             ),
-            h('div', { className: 'gc-activity-list' },
-              !count ? h('p', { className: 'gc-small' }, summary) : null,
-              members.map(member => renderMember(member)),
-            ),
+            h(LoadPanel, { key: channel.id, ctx, channel, members, renderMember }),
           ) : null,
         ),
       )
@@ -4713,6 +4947,44 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function PrivateNote({ ctx, channel, member }) {
+      const [draft, setDraft] = React.useState('')
+      const [status, setStatus] = React.useState('')
+      const pending = React.useRef(false), mounted = React.useRef(false)
+      React.useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+      const label = key => textFor(ctx, 'dm.' + key, { member: member.name })
+      const send = async () => {
+        if (pending.current || !draft.trim()) return
+        pending.current = true
+        setStatus('pending')
+        let submitted = false
+        try {
+          // Never use the foreground session, channel composer, shared drafts or
+          // command text for the message. Hold the exact generation until ack.
+          await ctx.sessions.using(member.sessionId, { source: 'controllerOperation' }, async ref => {
+            const { session } = await ref.ready
+            const checked = await runCommand(ctx, channel.sessionId, { op: 'check-member', channelId: channel.id,
+              memberId: member.id, sessionId: member.sessionId, name: member.name })
+            if (!mounted.current || session.sessionId !== member.sessionId || checked.text !== member.sessionId
+              || session.getSnapshot().removed) throw new Error()
+            const mode = session.getSnapshot().running ? 'steer' : 'queue'
+            submitted = true
+            const result = await session.prompt([{ type: 'text', text: draft.trim() }], mode, AbortSignal.timeout(20000), crypto.randomUUID())
+            if (!result.ok || !result.value?.accepted) throw new Error()
+            setDraft('')
+            setStatus(mode)
+          })
+        } catch { setStatus(submitted ? 'fail' : 'changed') }
+        finally { pending.current = false }
+      }
+      return h('details', { className: 'gc-private' }, h('summary', null, label('title')),
+        h('span', { className: 'gc-small' }, label('hint')),
+        h('textarea', { rows: 3, className: 'gc-input', 'aria-label': label('title'), value: draft, disabled: status === 'pending',
+          onChange: e => { setDraft(e.target.value); setStatus('') } }),
+        h('button', { type: 'button', className: 'gc-button gc-primary', disabled: !draft.trim() || status === 'pending', onClick: send }, label('send')),
+        status ? h('span', { role: 'status', className: 'gc-small' }, label(status)) : null)
+    }
+
     function MemberMenuFields({ ctx, channel, member, avatarIndex, busy, error, run, close, onOpenSession }) {
       const roster = usePresetRoster(ctx)
       const permissions = usePermissionPresets(ctx)
@@ -4732,7 +5004,7 @@ window.__ModuleLoader__.load({
 
       return h(React.Fragment, null,
         h('div', { className: 'gc-member-menu-heading' },
-          h(MemberAvatar, { name: member.name, index: avatarIndex }),
+          h(MemberAvatar, { name: member.name, index: avatarIndex, usage: member.usage }),
           h('strong', { title: member.name }, member.name),
           member.id === channel.leaderId ? h('span', { className: 'gc-badge' }, '组长') : null,
           h('button', {
@@ -4741,6 +5013,7 @@ window.__ModuleLoader__.load({
           }, '×'),
         ),
         h('div', { className: 'gc-member-menu-body' },
+          member.ready && !member.removedAt ? h(PrivateNote, { key: JSON.stringify([channel.id, member.id, member.sessionId, member.name]), ctx, channel, member }) : null,
           error ? h('p', { className: 'gc-error gc-small', role: 'alert' }, error) : null,
           roster.error || permissions.error ? h('p', { className: 'gc-error gc-small' }, roster.error || permissions.error) : null,
           channel.rulesVersion !== 3 ? h('p', { className: 'gc-small' }, '旧频道尚未支持保存执行选项') : null,
@@ -4875,17 +5148,23 @@ window.__ModuleLoader__.load({
       const triggerClass = messageAuthor ? 'gc-message-avatar-trigger'
         : activity ? 'gc-button gc-activity-member' : 'gc-link gc-roster-entry'
       const statusId = activity?.status ? id + '-status' : undefined
-      const hidden = activity?.compact && !activity.status && !open
-      return h('div', { className: messageAuthor ? 'gc-message-avatar' : 'gc-roster-item', hidden },
+      // rc.3:常驻卡片逐人渲染;无活动状态不再隐藏紧凑卡片
+      // (修复零任务频道展开后只剩「暂无动态」、看不到成员头像的问题)
+      return h('div', { className: messageAuthor ? 'gc-message-avatar' : 'gc-roster-item' },
         h('button', {
-          ref: trigger, type: 'button', className: triggerClass,
-          popoverTarget: id, title: '管理成员：' + member.name, 'aria-controls': id, 'aria-expanded': open,
-          'aria-label': [member.name, ...labels, '成员菜单'].join('，'), 'aria-describedby': statusId,
+          ref: trigger, type: 'button', className: triggerClass + ' gc-usage-host',
+          popoverTarget: id, title: '管理成员：' + member.name + ' · ' + gcUsageText(ctx, member.usage),
+          'aria-controls': id, 'aria-expanded': open,
+          'aria-label': [member.name, ...labels, gcUsageText(ctx, member.usage), '成员菜单'].join('，'),
+          'aria-describedby': statusId, 'data-gc-usage': gcUsageText(ctx, member.usage),
         },
-          h(MemberAvatar, { name: messageAuthor ?? member.name, index: avatarIndex }),
+          h(MemberAvatar, { name: messageAuthor ?? member.name, index: avatarIndex, usage: member.usage }),
           messageAuthor ? null : activity ? h('span', { className: 'gc-activity-person' },
             h('strong', null, member.name),
-            activity.status ? h('span', { id: statusId, className: 'gc-small gc-live-status', title: activity.title }, activity.status) : null,
+            activity.status ? h('span', {
+              id: statusId, className: 'gc-small gc-live-status',
+              title: activity.title ?? (typeof activity.status === 'string' ? activity.status : undefined),
+            }, activity.status) : null,
           ) : h('span', { className: 'gc-roster-name' }, member.name),
           activity?.suspected ? h('span', { className: 'gc-badge gc-suspect gc-activity-warning', 'data-gc-suspect': 'member' },
             textFor(ctx, 'activity.suspected'))
@@ -4902,13 +5181,52 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function MemberAvatar({ name, index }) {
+    function MemberAvatar({ name, index, usage }) {
       const initials = Array.from(name.trim())
       // The golden angle spreads consecutive colors across the hue circle.
       const style = index === undefined ? undefined : {
         '--gc-avatar-hue': (260 + index * (180 * (3 - Math.sqrt(5)))) % 360 + 'deg',
       }
-      return h('span', { className: 'gc-avatar', style, 'aria-hidden': true }, initials[0] || '·')
+      return h('span', { className: 'gc-avatar', style, 'aria-hidden': true },
+        h('span', { className: 'gc-avatar-disc' }, initials[0] || '·'),
+        usage === undefined ? null : gcUsageRing(usage))
+    }
+
+    // 上下文用量文案:口径为 DSH 原生 tokenMeter.contextPressure(瞬时占用/上下文窗口)。
+    function gcUsageText(ctx, usage) {
+      if (!usage || !Number.isFinite(usage.pressureTokens) || !Number.isFinite(usage.contextWindow) || usage.contextWindow <= 0) {
+        return textFor(ctx, 'avatar.usageUnknown')
+      }
+      const pct = Math.max(0, Math.min(100, (usage.pressureTokens / usage.contextWindow) * 100))
+      return textFor(ctx, 'avatar.usage', {
+        used: Math.round(usage.pressureTokens).toLocaleString('en-US'),
+        window: Math.round(usage.contextWindow).toLocaleString('en-US'),
+        pct: pct >= 99.95 ? '100' : pct.toFixed(1),
+      })
+    }
+
+    // 进度环(rc.5 圆角方):轨道/已用沿同一圆角方四边与圆角前进,起点顶边中点、顺时针;
+    // 空=只有轨道、部分= accent 弧、满= warn 整弧;缺数据=中性虚线框,不猜值。
+    const RING_SIDE = 26, RING_RX = 9;
+    const RING_PERIMETER = 2 * (RING_SIDE + RING_SIDE) - 8 * RING_RX + 2 * Math.PI * RING_RX;
+    function gcUsageRing(usage) {
+      const known = usage && Number.isFinite(usage.pressureTokens)
+        && Number.isFinite(usage.contextWindow) && usage.contextWindow > 0
+      const rectProps = { x: 1, y: 1, width: RING_SIDE, height: RING_SIDE, rx: RING_RX };
+      if (!known) {
+        return h('svg', { className: 'gc-avatar-ring', viewBox: '0 0 28 28', 'aria-hidden': true },
+          h('rect', { ...rectProps, className: 'gc-ring-unknown' }))
+      }
+      const pct = Math.max(0, Math.min(100, (usage.pressureTokens / usage.contextWindow) * 100))
+      return h('svg', { className: 'gc-avatar-ring', viewBox: '0 0 28 28', 'aria-hidden': true },
+        h('rect', { ...rectProps, className: 'gc-ring-track' }),
+        pct > 0 ? h('rect', {
+          ...rectProps,
+          className: 'gc-ring-arc' + (pct >= 99.95 ? ' gc-ring-full' : ''),
+          strokeDasharray: `${(RING_PERIMETER * pct / 100).toFixed(2)} ${RING_PERIMETER.toFixed(2)}`,
+          // rect 路径起点在左上圆角结束处;负偏移把可见弧推到顶边中点
+          strokeDashoffset: String(-(RING_SIDE / 2 - RING_RX)),
+        }) : null)
     }
 
     // File references travel as workspace-relative paths. Do not encode them as
@@ -5793,12 +6111,13 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'gc-channel-description', title: channel.instructions || undefined },
                     channel.instructions || row.workspaceName),
                 ),
-                h(ChannelActivity, {
-                  key: channel.id, ctx: props.ctx, channel, activities, members, avatarIndexes, busy, error, run: command,
-                  collapsed: appearance.activityCollapsed,
-                  onToggle: () => setChannelAppearance(channel.id, { activityCollapsed: !appearance.activityCollapsed }),
-                }),
               ),
+              // rc.3:成员状态常驻区放进顶栏行中间格(用户红框位);不再在分隔线下另留一条。
+              h(ChannelActivity, {
+                key: channel.id, ctx: props.ctx, channel, activities, members, avatarIndexes, busy, error, run: command,
+                collapsed: appearance.activityCollapsed,
+                onToggle: () => setChannelAppearance(channel.id, { activityCollapsed: !appearance.activityCollapsed }),
+              }),
               h('div', { className: 'gc-header-actions' },
                 h('div', { className: 'gc-channel-routing' },
                   h('label', { className: 'gc-header-field' }, '需求处理', h('select', {
@@ -5817,10 +6136,6 @@ window.__ModuleLoader__.load({
                   }, member.name)))),
                 ),
                 h('div', { className: 'gc-channel-tools', role: 'group', 'aria-label': '频道工具' },
-                  sidebar.available ? h('button', { type: 'button', className: 'gc-button',
-                    onClick: () => openSidebar('files') }, '工作区文件') : null,
-                  sidebar.available && sidebar.browser ? h('button', { type: 'button', className: 'gc-button',
-                    onClick: () => openSidebar('browser') }, '新开网页') : null,
                   h('button', { type: 'button', className: 'gc-button', disabled: busy, onClick: () => setSettingsView('settings') }, settingsLabel),
                   sidebar.available ? h('button', { type: 'button', className: 'gc-button gc-sidebar-toggle',
                     title: textFor(props.ctx, 'sidebar.toggle'), 'aria-label': textFor(props.ctx, 'sidebar.toggle'),
@@ -5882,7 +6197,7 @@ window.__ModuleLoader__.load({
                       const authorMember = item.author?.kind === 'member' ? membersById.get(item.author.id) : undefined
                       const avatarIndex = avatarIndexes.get(item.author?.id)
                       const when = timeLabel(item.at)
-                      const badge = item.kind === 'result' ? '公开结果'
+                      const badge = item.kind === 'thread' ? textFor(props.ctx, 'follow.threadLabel') : item.kind === 'result' ? '公开结果'
                         : assignment ? routeLabel
                           : item.kind === 'question' ? item.closedByTransfer ? '提问已因移交关闭' : '向你提问'
                             : item.kind === 'answer' ? '你的答复' : ''
@@ -6139,7 +6454,7 @@ window.__ModuleLoader__.load({
     function ChannelRoot() { return null }
 
     return {
-      inject: ['slots', 'sessions', 'workspaces', 'remote', 'remote.agentPresets', 'remote.session', 'remote.commands', 'remote.workspaceFiles', 'remote.fileReferences', 'remote.permissionPresets', 'fileUpload', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace', 'layout', 'locale'],
+      inject: ['slots', 'sessions', 'workspaces', 'remote', 'remote.agentPresets', 'remote.models', 'remote.session', 'remote.commands', 'remote.workspaceFiles', 'remote.fileReferences', 'remote.permissionPresets', 'fileUpload', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace', 'layout', 'locale'],
       apply(ctx) {
         ctx.effect(() => {
           if (typeof document === 'undefined') return
@@ -6168,7 +6483,7 @@ window.__ModuleLoader__.load({
 
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
           name: 'conversation.session.header.actions', id: 'group-channel-receipts', order: 100,
-        }, props => h(ChannelHeaderReceipts, { ...props, ctx })))
+        }, props => h(ChannelHeaderReceipts, { ...props, ctx, key: props.sessionId })))
       },
     }
   },

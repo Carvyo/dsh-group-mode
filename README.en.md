@@ -2,30 +2,37 @@
 
 [简体中文](README.md)
 
-Organize work across DSH sessions with group-chat channels and task tickets. Even if you only have a rough goal, tell the lead what you want and have them break it into tasks, assign the work, and bring the results back to you.
+Bring several DeepSeek Harness (DSH) sessions into one channel. Give the lead a goal to break down, or assign a task directly to a member. Members work in their own sessions. The channel keeps the request, discussion, handoffs and results together.
 
-Create a channel in a workspace, assign work to a channel lead or individual members, track subtasks and handoffs, and collect results and files in the channel. Each member has a separate DSH session with its own model, reasoning level, and workspace permissions.
+**Current source: `0.3.7-rc.2` · Requires DSH `0.3.0-rc.1`** · [Changelog (Chinese)](./CHANGELOG.md) · [MIT](./LICENSE)
 
-[Download 0.3.5](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.5/dsh-group-mode-0.3.5.tgz) · [Changelog (Chinese)](./CHANGELOG.md)
+**Keep talking while work is in progress.** Ask the lead for a private status update or discuss an open task in the channel. Once you decide what to change, update the original task. Its history shows when the change was saved, received and confirmed.
+
+![The lead answers a question while waiting for a subtask. The task card shows the original request and the member's confirmation of version 2.](./docs/preview.png)
 
 ## Installation and upgrades
 
-Version `0.3.5` targets DSH `0.2.2-rc.5`. Open **Plugins → Add plugin → Install third-party plugin** and choose one source. Install over the existing `dsh-group-mode` package; `@local/dsh-group-mode` is a different package.
+Check your **DSH version** first. The plugin and DSH use different version numbers. The manifest pins the host version because tool registration, session events and inbox behavior affect delivery.
 
-- **[npm](https://www.npmjs.com/package/dsh-group-mode):** Enter `dsh-group-mode` in **Package name or address** for the latest version published on npm, or `dsh-group-mode@0.3.5` once that version is listed. If it is not yet available from your registry, use the GitHub download instead.
-- **GitHub:** Download `dsh-group-mode-0.3.5.tgz` above and enter its absolute local path in the same field.
+| DSH host | Group Mode | Where to get it |
+| --- | --- | --- |
+| `0.3.0-rc.1` | `0.3.7-rc.2` candidate | Pack this repository as described below. |
+| `0.2.2-rc.5` | `0.3.5` | [Previous package](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.5/dsh-group-mode-0.3.5.tgz) · [Previous instructions](https://github.com/Carvyo/dsh-group-mode/blob/v0.3.5/README.en.md) |
 
-For a command-line DSH Web deployment, install the npm package into the `web` profile with the DSH CLI rather than running `npm install` in a project directory:
+1. If you already have the candidate `.tgz`, skip to step 2. Otherwise [download the source ZIP](https://github.com/Carvyo/dsh-group-mode/archive/refs/heads/main.zip), extract it and run the following command in the directory containing `package.json`. No dependency installation or build is required. The ZIP itself is not the plugin package.
 
-```sh
-dsh plugin --profile web add dsh-group-mode@0.3.5
-```
+   ```sh
+   npm pack --ignore-scripts
+   ```
 
-After running work finishes, fully quit and restart the DSH host once. Reloading the browser does not refresh already-running agents. Reopen your existing channel to continue with its members and history. To try the new controls, open the role or session selector when creating a group, or add an existing session in channel settings.
+2. Wait for active tasks, chats and background jobs to finish. In **Plugins → Add plugin → Install third-party plugin**, enter the absolute local path to `dsh-group-mode-0.3.7-rc.2.tgz`. Upgrade `dsh-group-mode` in place. Do not install it alongside the differently named `@local/dsh-group-mode`.
+3. Fully quit and restart DSH once. For a Web deployment, restart the host process. Reloading the page alone does not update running agents. Reopen your existing channel; there is no need to recreate members or history.
+
+If using [npm](https://www.npmjs.com/package/dsh-group-mode), check that the version you need is listed and matches your host. The default npm version can differ from this Git candidate. For the Web CLI, use `dsh plugin --profile web add <package@version-or-local-tarball-path>`.
 
 ## Create a group
 
-1. Name the channel and select a workspace. To register a different folder, use the first option in the workspace menu (**＋ 添加工作区…**).
+1. Open **Channels → New group** (频道 → 新建小组) in the sidebar. Name the channel and select a workspace. To register a different folder, use the first option in the workspace menu (**＋ 添加工作区…**).
 2. For each member, choose a role, pick a model, use an existing session from the selected workspace, or fork a session into an independent copy. A linked or forked member can be the lead, even if it is the only member.
 3. Send a request in the channel. Press `Enter` to send, or `Shift+Enter` or `Ctrl+Enter` to insert a line break. Select a member's name to open their session, edit their profile, or change how they run tasks.
 
@@ -36,6 +43,29 @@ Changing a member’s selection shows an explanation and example for that member
 - **Start fresh:** choose Standard for everyday work, Add by model to pick a particular model, or the channel member preset to use the default model. PTC combines tool calls in a program; Minimal emphasizes a persistent shell; Cordis is for developing DSH plugins and inspecting the host.
 - **Start with history:** link an eligible session in the channel’s workspace to continue in the original conversation. Fork to explore another approach in a separate conversation. A fork copies conversation history, not workspace files.
 - **Keep access separate:** the role controls tool behavior, the model produces the answer, and permissions govern allowed actions. Choose read-only permissions for a reviewer who should not edit files. The lead is a separate choice.
+
+## Discuss a task or change the requirements?
+
+| What you want | Where to go | Effect |
+| --- | --- | --- |
+| Check progress or explore an idea privately | Chat with the lead | The current lead can check open work across turns without waking the assignee or resending the parent task. |
+| Ask a public question | Task card → **Continue discussion** | The lead's reply stays with the original task. No new assignment or change to the requirements. |
+| Change the work | Assignee's task card → **Update task** → **Apply update** | Add to or replace the requirements. The task ID, owner and original instructions are preserved. Stale results cannot close the updated task. |
+| Give one member private context | Member menu → **Private note** | Steer a running turn or send a regular private message when idle. This does not create a formal revision. |
+| Start separate work | Main channel composer | Create a new request, routed by mentions or to the lead. |
+
+For example, ask the lead, “Should we test narrow windows too?” Once you decide, use **Add requirements** on the QA task: “Also test at 680 px and make sure the last member can scroll into view.” **Replace requirements** instead replaces the current instructions. Revisions are visible in task details, so leave out private information.
+
+**Saved** means the channel recorded the change. **Received** means it reached the member's session or was read there. **Confirmed** means the member acknowledged that version, not that the work is done. Updates do not bypass approvals, outstanding questions or dependencies.
+
+Only the current lead has cross-turn management tools. Give explicit instructions to change, pause or cancel a specific task, resume a task paused by the lead, or reorder queued work. A lead cannot release a user pause. The model interprets natural-language instructions; there is no separate human approval dialog for dispatch. If you are still deciding, say “Discuss only; don't change the task.”
+
+## Workload and recovery
+
+- The expanded header shows all current members, including idle ones. The avatar border reflects current context usage, not lifetime token consumption. Open **Member activity** to see active and queued tasks, remaining context and last delivery. Missing readings appear as **Unknown**, not zero.
+- The lead and plan coordinator can use member introductions, model information and workload to guide assignments. Keyword matches are hints, not capability tests. Recommendations do not override explicit mentions or reassign work automatically.
+- **Still thinking** is informational. For **Stopped without delivery**, inspect the member's chat and existing output before choosing **Check and resume**. If a notice never reached the inbox, resolve the cause and use **Resend task** on the original card. Conflicting evidence blocks recovery.
+- Pausing or cancelling cannot undo external actions. Before retrying, check whether the member already sent, committed or published something.
 
 ## Assign and track work
 
@@ -48,7 +78,6 @@ Changing a member’s selection shows an explanation and example for that member
 
 - **Channel settings.** Channel rules appear first, with explanations for both request-handling modes. The member list starts collapsed and scrolls within its own panel when expanded.
 - **Channel appearance.** Expand the appearance panel to change the conversation layout, task panel position, colors and background, or composer height. Drag to adjust the message width.
-- **Member activity.** Activity appears beside the channel title by default and can be collapsed. Click a member in the activity strip or their message avatar to open the member menu or session.
 - **Composer.** The composer grows as text wraps. You can lock its height in the channel appearance settings.
 
 ### Try a shared task
@@ -63,7 +92,13 @@ Members can read their own introduction when claiming a task. The lead and the m
 
 ## Data and permissions
 
+Private notes are not automatically posted to the channel. The model can still see private and task messages in the same session and may repeat information in its replies. Use a fresh, separate session when you need to keep contexts apart.
+
 The plugin stores channel data under `.dsh-group/channels/`, attachments under `.dsh-group/attachments/`, and discussion transcripts under `.dsh-group/discussion-turns/` in the selected workspace. References to existing workspace files leave those files in place. DSH manages member sessions. Under channel settings, choose whether to link an existing session directly or create a fork. Direct linking uses the same session, not a copy: the original session must be in the channel's workspace, already used, idle, unarchived, and not a member of another channel. Removing the member does not delete that session. Use a fork if you want subsequent channel work to remain separate. Task context is sent to the member's configured model, and file access follows DSH permissions.
+
+Exclude `.dsh-group/` from version control. The plugin enables DSH's browser sidebar tab; you can disable it in plugin settings. Browser and workspace file actions remain in the sidebar.
+
+This candidate was tested on Windows with an isolated DSH Web host, a test model and headless Edge. Real model behavior, macOS and Linux were not covered by those tests. Some controls are in Chinese only.
 
 ## Feedback
 

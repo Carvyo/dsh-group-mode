@@ -25,11 +25,17 @@ const report = error => console.warn('[dsh-group-mode]', error.message ?? error)
 const stringArg = { type: 'string', required: true }
 const management = new Set(['channel_progress', 'channel_dispatch', 'channel_thread_reply'])
 const revisionKind = 'group-channel-revision'
+const restrictedMemberPreset = 'chat'
+const restrictedMemberPresetMessage = 'DSH 的「聊天」预设只允许网页搜索和抓取，无法使用频道工具。请为频道成员选择其他角色。'
 const versionOf = row => row.taskVersion ?? 1
 const latestChange = row => row.revisions?.findLast(item => ['replace','append'].includes(item.action))
 const deliveryState = item => !item ? null : item.confirmedAt ? 'confirmed' : item.receivedAt ? 'received' : 'saved'
 const rank = row => (row.expedite ? 10 : 0) + (row.priority ?? 0)
 const fingerprintOf = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+function assertMemberPresetUsable(preset) {
+  if (preset === restrictedMemberPreset) throw new Error(restrictedMemberPresetMessage)
+}
 
 function progressOf(channel, row) {
   const change = latestChange(row)
@@ -1566,6 +1572,7 @@ export class GroupModeService extends Service {
     checkPlacement()
     const agent = await this.resolve(sessionId)
     const preset = presetOf(this.agentPresets, agent)
+    assertMemberPresetUsable(preset)
     const validate = () => {
       checkPlacement()
       if (agent.session.header.origin === 'subagent' || !preset || preset === 'group-channel') throw new Error('请选择普通工作区会话，而不是子智能体或频道锚点')
@@ -1692,6 +1699,7 @@ export class GroupModeService extends Service {
     const sourceTitle = values?.title || basename(sourceWorkspace.path) || header.id
     const sourcePreset = values?.agentPreset ?? header.agentPreset
     const preset = sourcePreset === 'group-channel' ? 'group-member' : sourcePreset ?? this.agentPresets.defaultId
+    assertMemberPresetUsable(preset)
     let eventCount
     if (session) {
       eventCount = source.events.length
@@ -1927,6 +1935,7 @@ export class GroupModeService extends Service {
         }
         const draft = makeChannel(id, { ...args, cwd }, prepared)
         for (const [i, member] of draft.members.entries()) {
+          assertMemberPresetUsable(member.preset ?? 'group-member')
           const preset = await this.agentPresets.resolve(member.preset ?? 'group-member')
           if (preset.broken) throw new Error(`「${member.name}」的角色不可用：${preset.broken}`)
           if (!intents[i] && member.provider) await this.validateModelSelection(member.provider, member.model, member.reasoningEffort, signal)

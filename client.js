@@ -1099,7 +1099,7 @@ window.__ModuleLoader__.load({
         'guide.cordis': '新建面向 DSH 本身的开发助手。除了改代码，还能查询宿主实际提供的接口和界面插槽，适合开发或排查 DSH 插件。',
         'guide.cordisEx': '检查插件按钮为什么没有挂到侧栏。开发与 DSH 无关的普通项目，选标准助手即可。',
         'guide.group-member': '按频道插件预设新建一位组员。它带频道身份提示，默认工具配置与标准助手相近。选这项会沿用默认模型；若要现在点名某个模型，选「按模型临时添加」。',
-        'guide.group-memberEx': '给新成员取名「校对」，让它领取校对任务并回报结果。其他角色加入频道后同样可以接单。',
+        'guide.group-memberEx': '给新成员取名「校对」，让它领取校对任务并回报结果。这里列出的其他角色加入频道后同样可以接单。',
         'guide.custom': '按这个自定义角色新建会话。具体工具和工作方式由角色配置决定，角色名称本身不代表更高权限。',
         'preset.standard': '标准助手',
         'preset.ptc': '程序化工具调用',
@@ -1359,7 +1359,7 @@ window.__ModuleLoader__.load({
         'guide.cordis': 'Start an assistant for work on DSH itself. It can inspect the interfaces and UI slots exposed by the running host, in addition to editing code.',
         'guide.cordisEx': 'Find out why a DSH plugin button is absent from the sidebar. For unrelated application development, use Standard.',
         'guide.group-member': 'Create a member using the channel plugin preset. Its instructions identify its channel role, and its default toolset resembles Standard. Use Add by model instead to select a specific model now.',
-        'guide.group-memberEx': 'Name the member Proofreader and assign it review tasks. Other roles can take channel tasks too.',
+        'guide.group-memberEx': 'Name the member Proofreader and assign it review tasks. Other roles listed here can take channel tasks too.',
         'guide.custom': 'Start a new session with this custom role. Its configuration determines its tools and behavior; the role name does not grant permissions.',
         'preset.standard': 'Standard',
         'preset.ptc': 'PTC',
@@ -1867,7 +1867,8 @@ window.__ModuleLoader__.load({
         Promise.all([ctx.remote.agentPresets.list(), ctx.remote.models.catalog()]).then(([presetsResult, modelResult]) => {
           if (!presetsResult.ok) throw remoteError(presetsResult)
           if (!modelResult.ok) throw remoteError(modelResult)
-          const presets = presetsResult.value.presets.filter(row => !row.broken && row.id !== 'group-channel')
+          // DSH's built-in chat preset only exposes web tools and cannot call channel tools.
+          const presets = presetsResult.value.presets.filter(row => !row.broken && row.id !== 'group-channel' && row.id !== 'chat')
           const models = modelResult.value.groups.flatMap(group => group.models.map(model => ({
             provider: group.id,
             providerName: group.name,

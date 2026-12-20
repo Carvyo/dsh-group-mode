@@ -1770,7 +1770,7 @@ export class GroupModeService extends Service {
     appendSeed('agent-preset/selected', { agentPreset: cut.preset })
     if (cut.selection?.provider && cut.selection.model) appendSeed('model/selection', cut.selection)
     const channelHistory = cut.channelHistory && events.some(event => event.type === 'system/message')
-      && await this.store.read(cut.channelHistory.cwd, cut.channelHistory.id)
+      && await this.store.read(cut.channelHistory.cwd, cut.channelHistory.id, { history: true })
     if (channelHistory) {
       for (const entry of channelHistory.messages.slice(0, cut.channelHistory.count)) {
         appendSeed('user/message', forkHistoryMessage(channelHistory, entry), 'append')
@@ -1970,6 +1970,52 @@ export class GroupModeService extends Service {
     })
   }
 
+  async removeChannel(cwd, id, anchor, args, guard) {
+    if (args.channelId !== id || args.confirm !== true) throw new Error('请确认要移除的频道')
+    const check = channel => {
+      guard()
+      if (channel.sessionId !== anchor.id || channel.name !== args.name) throw new Error('频道已改变，请重新确认')
+      if (channel.tasks.some(row => !closedStatuses.has(row.status) && row.status !== 'completed')) {
+        throw new Error('请先完成或取消所有未结束的任务，包括已暂停和等待答复的任务。')
+      }
+      if (channel.memberForks.length) throw new Error('请先完成或取消待处理的成员分叉。')
+      if (this.running.has(`setup:${cwd}:${id}`) || [...this.linkingSessions.values()].includes(id)) throw new Error('成员正在加入频道，请稍后重试。')
+      for (const member of activeMembers(channel)) {
+        const live = this.agents.get(member.sessionId)
+        if (this.running.has(`send:${member.sessionId}`) || this.running.has(`fork:${member.sessionId}`)
+          || live && (live.status !== 'idle' || pendingInputs(live).some(input => input.source?.channelId === id))) {
+          throw new Error(`请等待「${member.name}」结束当前会话轮次和频道通知处理后再移除。`)
+        }
+      }
+    }
+    // Archive only the channel entry. Never stop, archive or delete a member's session.
+    let archivedHere = false
+    try {
+      await this.store.remove(cwd, id, async channel => {
+        check(channel)
+        if (!this.workspaceRegistry.archivedSessionIds.includes(anchor.id)) {
+          await this.workspaceRegistry.archiveSession(anchor.id)
+          archivedHere = true
+        }
+      }, check)
+    } catch (error) {
+      if (archivedHere) await this.workspaceRegistry.unarchiveSession(anchor.id)
+      throw error
+    }
+    this.readyChannels.delete(anchor.id)
+    for (const [key, ref] of this.notices) if (ref.anchorId === anchor.id) this.notices.delete(key)
+    for (const [sid, route] of this.routes) {
+      if (route.anchorId !== anchor.id || route.channelId !== id || route.cwd !== cwd) continue
+      this.routes.delete(sid)
+      this.identities.delete(sid)
+      this.pendingExecutionOptions.delete(sid)
+      this.appliedExecutionTurns.delete(sid)
+      this.turns.delete(sid)
+      this.syncChannelTools(this.agents.get(sid))
+    }
+    return '频道已移除'
+  }
+
   async command(agent, args, signal, attachments = []) {
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('频道操作格式无效')
     if (attachments.length && args.op !== 'post') throw new Error('只有发送频道消息时可以附加文件')
@@ -1993,6 +2039,7 @@ export class GroupModeService extends Service {
     const id = route.channelId
     if (args.channelId !== undefined && args.channelId !== id) throw new Error('所选频道与操作会话不匹配')
     if (cwd !== route.cwd) throw new Error('频道工作区已改变')
+    if (args.op === 'remove-channel') return this.removeChannel(cwd, id, agent, args, guard)
     if (args.op === 'member-loads' || args.op === 'check-member') {
       const state = await this.store.read(cwd, id)
       guard()
@@ -3115,7 +3162,7 @@ export class GroupModeService extends Service {
     const inputs = []
     if (forkHistory) {
       // 空白来源的公开历史也由宿主在首轮接纳，避免在种子中提前写表面消息。
-      const source = await this.store.read(forkHistory.cwd, forkHistory.id)
+      const source = await this.store.read(forkHistory.cwd, forkHistory.id, { history: true })
       for (const entry of source.messages.slice(0, forkHistory.count)) {
         const id = `group-fork-history-${member.id}-${entry.id}`
         if (!present.has(id)) inputs.push(forkHistoryMessage(source, entry, id))

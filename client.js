@@ -570,6 +570,7 @@ window.__ModuleLoader__.load({
       .gc-modal .gc-error{background:var(--gc-panel);border-inline-start:3px solid var(--dsw-alias-state-warn-primary);padding:7px 9px}
       .gc-field-label{font-size:11px;font-weight:625;color:var(--gc-muted);margin:0 0 4px}
       .gc-modal-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:7px;margin:12px 0 0}
+      .gc-modal-actions .gc-remove-channel{margin-inline-end:auto;color:var(--gc-warn)}
       .gc-member-form{
         display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;align-items:center;
         margin:7px 0;padding:9px;border:1px solid var(--gc-divider);border-radius:10px;background:var(--gc-surface);
@@ -1248,6 +1249,11 @@ window.__ModuleLoader__.load({
         'task.cancelled': '取消',
         'task.retry': '重试',
         'settings.title': '频道「{channel}」设置与成员',
+        'settings.removeChannel': '移除频道',
+        'settings.removeConfirm': '移除频道「{channel}」？\n工作区：{workspace}\n\n频道将从列表移除，频道入口会归档。成员会话仍可单聊，频道记录和附件保留在工作区。\n\n插件内无法撤销此操作。',
+        'settings.removed': '已移除频道「{channel}」',
+        'settings.removeBlocked': '请先完成或取消未结束的任务，再移除频道。',
+        'settings.removeForks': '请先完成或取消待处理的成员分叉。',
         'appearance.label': '频道外观',
         'appearance.conversation': '对话',
         'appearance.conversationDescription': '用聊天气泡显示消息。',
@@ -1508,6 +1514,11 @@ window.__ModuleLoader__.load({
         'task.cancelled': 'Cancelled',
         'task.retry': 'Retried',
         'settings.title': 'Channel “{channel}” settings and members',
+        'settings.removeChannel': 'Remove channel',
+        'settings.removeConfirm': 'Remove channel “{channel}”?\nWorkspace: {workspace}\n\nThe channel will leave the list and its entry will be archived. Member chats remain available. Records and attachments stay in the workspace.\n\nYou cannot undo this in the plugin.',
+        'settings.removed': 'Removed channel “{channel}”',
+        'settings.removeBlocked': 'Finish or cancel all open tasks before removing this channel.',
+        'settings.removeForks': 'Complete or cancel pending member forks first.',
         'appearance.label': 'Channel appearance',
         'appearance.conversation': 'Conversation',
         'appearance.conversationDescription': 'Show messages as chat bubbles.',
@@ -4320,11 +4331,18 @@ window.__ModuleLoader__.load({
     }
 
     function ChannelSettingsDialog(props) {
-      const { ctx, channel, sessions, workspaces, channels, avatarIndexes, busy, error, run, onClose, addOnly } = props
+      const { ctx, channel, sessions, workspaces, channels, avatarIndexes, busy, error, onClose, addOnly } = props
       const roster = usePresetRoster(ctx)
       const permissions = usePermissionPresets(ctx)
       const members = activeMembers(channel)
       const availableLeaders = members.filter(member => member.ready !== false)
+      const removalBlock = channel.tasks.some(task => !CLOSED_STATUS.includes(task.status))
+        ? 'settings.removeBlocked' : channel.memberForks?.length ? 'settings.removeForks' : null
+      const [removalRequested, setRemovalRequested] = React.useState(false)
+      const run = (args, ...rest) => {
+        setRemovalRequested(args.op === 'remove-channel')
+        return props.run(args, ...rest)
+      }
       const [membersVisited, setMembersVisited] = React.useState(false)
       const [channelMode, setChannelMode] = React.useState(channel.mode || 'ask')
       const [leaderId, setLeaderId] = React.useState(channel.leaderId || '')
@@ -4414,9 +4432,9 @@ window.__ModuleLoader__.load({
         h('div', { className: 'gc-modal-head' },
           h('h2', { className: 'gc-title', id: 'gc-settings-title' },
             addOnly ? '添加成员' : textFor(ctx, 'settings.title', { channel: channel.name })),
-          h('button', { className: 'gc-button', type: 'button', onClick: onClose }, '关闭'),
+          h('button', { className: 'gc-button', type: 'button', disabled: busy, onClick: onClose }, '关闭'),
         ),
-        error ? h('p', { className: 'gc-error' }, error) : null,
+        error && !removalRequested ? h('p', { className: 'gc-error', role: 'alert' }, error) : null,
         !addOnly && h('section', { className: 'gc-modal-section', 'aria-labelledby': 'gc-channel-rules' },
           h('h3', { className: 'gc-subtitle', id: 'gc-channel-rules' }, '频道规则'),
           h('fieldset', { className: 'gc-settings-mode' },
@@ -4448,10 +4466,23 @@ window.__ModuleLoader__.load({
             placeholder: '说明小组背景、边界、输出格式或协作约定',
             onChange: event => setDescription(event.target.value),
           })),
-          h('div', { className: 'gc-modal-actions' }, h('button', {
-            type: 'button', className: 'gc-button gc-primary', disabled: busy,
-            onClick: () => { void saveSettings() },
-          }, '保存频道设置')),
+          h('div', { className: 'gc-modal-actions' },
+            h('button', {
+              type: 'button', className: 'gc-button gc-remove-channel', disabled: busy || Boolean(removalBlock),
+              'aria-describedby': removalBlock ? 'gc-remove-block' : undefined,
+              onClick: () => {
+                if (window.confirm(textFor(ctx, 'settings.removeConfirm', { channel: channel.name, workspace: channel.cwd }))) {
+                  void run({ op: 'remove-channel', name: channel.name, confirm: true })
+                }
+              },
+            }, textFor(ctx, 'settings.removeChannel')),
+            h('button', {
+              type: 'button', className: 'gc-button gc-primary', disabled: busy,
+              onClick: () => { void saveSettings() },
+            }, '保存频道设置'),
+          ),
+          removalBlock ? h('p', { id: 'gc-remove-block', className: 'gc-small' }, textFor(ctx, removalBlock)) : null,
+          error && removalRequested ? h('p', { className: 'gc-error', role: 'alert' }, error) : null,
         ),
         !addOnly && h(ChannelAppearancePicker, {
           ctx, appearance: props.appearance, onChange: props.onChangeAppearance, background: props.background,
@@ -5790,8 +5821,6 @@ window.__ModuleLoader__.load({
         try {
           if (prepare) await prepare()
           await runCommand(props.ctx, channel.sessionId, { ...args, channelId: channel.id }, attachments)
-          appStore.update({ refreshToken: appStore.snapshot.refreshToken + 1 })
-          return true
         } catch (reason) {
           setError(errorText(reason))
           return false
@@ -5799,6 +5828,26 @@ window.__ModuleLoader__.load({
           busyRef.current = false
           setBusy(false)
         }
+        appStore.update({ refreshToken: appStore.snapshot.refreshToken + 1 })
+        if (args.op === 'remove-channel') {
+          channelSessions.delete(channel.sessionId)
+          setChannelBroadcast(channel.id, false)
+          setChannelAppearance(channel.id, DEFAULT_APPEARANCE)
+          const feedback = textFor(props.ctx, 'settings.removed', { channel: channel.name })
+          appStore.update({ removalFeedback: feedback })
+          setTimeout(() => {
+            if (appStore.snapshot.removalFeedback === feedback) appStore.update({ removalFeedback: '' })
+          }, 4000)
+          const current = props.ctx.sidebarRight.mounted.getSnapshot()
+          if (current && current !== channel.sessionId || appStore.snapshot.openSequence !== appState.openSequence) return true
+          setSettingsView(null)
+          // Re-enter through the channel panel so navigation uses a fresh directory listing.
+          const next = channels.rows.find(item => item.channel && !item.error && item.id !== channel.id
+            && item.workspaceId === row.workspaceId && !workspaces.archivedSessionIds.includes(item.channel.sessionId))
+          openChannel(next?.id ?? '')
+          props.ctx.layout.selectPanel(PANEL)
+        }
+        return true
       }
 
       const setDraft = value => {
@@ -6006,6 +6055,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'gc-empty' },
               h('span', { className: 'gc-channel-mark', 'aria-hidden': true }, '#'),
               h('h2', { className: 'gc-title' }, '频道'),
+              appState.removalFeedback ? h('p', { className: 'gc-jump-feedback', role: 'status' }, appState.removalFeedback) : null,
               h('p', { className: 'gc-small' },
                 channels.loading ? '正在读取频道…' : unavailable ? '频道列表暂时不可用。' : '当前工作区还没有频道。'),
               h('button', { className: 'gc-button gc-primary', type: 'button', onClick: () => setDialog(true) }, '新建小组'),
@@ -6147,6 +6197,7 @@ window.__ModuleLoader__.load({
             ),
             channels.error ? h('p', { className: 'gc-error' }, channels.error) : null,
             row.error ? h('p', { className: 'gc-error' }, row.error) : null,
+            appState.removalFeedback ? h('p', { className: 'gc-jump-feedback', role: 'status' }, appState.removalFeedback) : null,
             jumpFeedback ? h('p', { className: 'gc-jump-feedback', role: 'status' }, jumpFeedback) : null,
             focus ? h('div', { className: 'gc-focus-tabs', role: 'group', 'aria-label': textFor(props.ctx, 'focus.label') },
               h('button', { type: 'button', className: 'gc-button', 'aria-pressed': !focusTasks,

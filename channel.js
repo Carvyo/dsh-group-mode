@@ -799,8 +799,15 @@ export class ChannelStore {
     return join(cwd, '.dsh-group', 'channels', `${id}.json`)
   }
 
-  async read(cwd, id) {
-    const state = JSON.parse(await readFile(this.path(cwd, id), 'utf8'))
+  // Only existing, frozen forks may still need a removed channel's public history.
+  async read(cwd, id, { history = false } = {}) {
+    const file = this.path(cwd, id)
+    const raw = await readFile(file, 'utf8').catch(async error => {
+      if (error.code !== 'ENOENT' || !await uploadEntry(`${file}.removed`)) throw error
+      if (!history) throw new Error('频道已移除')
+      return readFile(`${file}.removed`, 'utf8')
+    })
+    const state = JSON.parse(raw)
     // A stored v2 mapping is authoritative, including anchors minted separately
     // from the channel UUID. The host verifies these IDs against the workspace.
     if (![1, 2].includes(state.version) || state.id !== id || typeof state.sessionId !== 'string' || !state.sessionId
@@ -982,9 +989,28 @@ export class ChannelStore {
 
   // One DSH host owns the workspace sessions. Serialize each channel's changes
   // and publish a whole generation with a same-directory rename.
+  serialize(file, work) {
+    const operation = (this.writes.get(file) ?? Promise.resolve()).then(work)
+    const settled = operation.catch(() => {})
+    this.writes.set(file, settled)
+    return operation.finally(() => { if (this.writes.get(file) === settled) this.writes.delete(file) })
+  }
+
+  remove(cwd, id, prepare, check) {
+    const file = this.path(cwd, id)
+    return this.serialize(file, async () => {
+      await this.assertUploadChannel(cwd, id)
+      const state = await this.read(cwd, id)
+      if (await uploadEntry(`${file}.removed`)) throw new Error('已有同名频道备份，未覆盖')
+      await prepare(state)
+      check(state)
+      await rename(file, `${file}.removed`)
+    })
+  }
+
   update(cwd, id, change, create = false, beforePublish) {
     const file = this.path(cwd, id)
-    const operation = (this.writes.get(file) ?? Promise.resolve()).then(async () => {
+    return this.serialize(file, async () => {
       let state
       try { state = await this.read(cwd, id) } catch (error) { if (!create || error.code !== 'ENOENT') throw error }
       if (state === undefined) state = await change()
@@ -997,8 +1023,5 @@ export class ChannelStore {
       await this.publish(file, JSON.stringify(state, null, 2), beforePublish)
       return state
     })
-    const settled = operation.catch(() => {})
-    this.writes.set(file, settled)
-    return operation.finally(() => { if (this.writes.get(file) === settled) this.writes.delete(file) })
   }
 }

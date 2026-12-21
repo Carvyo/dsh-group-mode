@@ -1,6 +1,6 @@
 {
   "name": "dsh-group-mode",
-  "version": "0.3.7-rc.5",
+  "version": "0.3.7-rc.14",
   "license": "MIT",
   "type": "module",
   "description": "在 DSH 中用群聊式频道和任务单组织多会话协作。",
@@ -41,7 +41,9 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-session-status",
         "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-context-menu",
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-sidebar-right",

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { link, lstat, mkdir, open, readFile, realpath, rename, rm, unlink } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -62,7 +62,7 @@ export function rosterName(channel, value, { memberId, forkId, useSuffix = false
 // Owned sessions remain reserved after removal. A direct link is only a lease:
 // its historical member ID remains on tasks, but no longer reserves the session.
 export function ownsMemberSession(member) {
-  return member.linked !== true || !member.removedAt
+  return !member.sessionDeletedAt && (member.linked !== true || !member.removedAt)
 }
 
 function draftMembers(members) {
@@ -80,6 +80,20 @@ export function sourceIntent(item) {
   if (['preset', 'provider', 'model', 'reasoningEffort', 'permissionPreset'].some(key => item[key] != null)) throw new Error('已有会话成员不能覆盖来源设置')
   return { kind: item.kind, sourceSessionId: text(item.sourceSessionId, '来源会话', 256),
     name: item.name == null || item.name === '' ? null : text(item.name, '成员名', 64) }
+}
+
+export function newMemberDraft(item, name, id = randomUUID()) {
+  const member = { id, sessionId: newSessionId(), name, ready: false, executionOptionsState: { status: 'saved' } }
+  if (item.preset) member.preset = text(item.preset, '角色', 256)
+  if (member.preset === 'group-channel') throw new Error('请选择成员角色')
+  if (item.model || item.provider) {
+    member.provider = text(item.provider, '模型提供方', 256)
+    member.model = text(item.model, '模型', 512)
+  }
+  if (item.reasoningEffort != null) member.reasoningEffort = text(item.reasoningEffort, '推理等级', 128)
+  if (item.permissionPreset != null) member.permissionPreset = text(item.permissionPreset, '权限等级', 128)
+  if (!member.preset && !member.model) throw new Error(`请选择「${name}」的角色或模型`)
+  return member
 }
 
 export function makeChannel(id, draft, prepared = []) {
@@ -117,18 +131,7 @@ export function makeChannel(id, draft, prepared = []) {
       }
       return { ...source.member, name }
     }
-    const memberId = randomUUID()
-    const member = { id: memberId, sessionId: newSessionId(), name, ready: false, executionOptionsState: { status: 'saved' } }
-    if (item.preset) member.preset = text(item.preset, '角色', 256)
-    if (member.preset === 'group-channel') throw new Error('请选择成员角色')
-    if (item.model || item.provider) {
-      member.provider = text(item.provider, '模型提供方', 256)
-      member.model = text(item.model, '模型', 512)
-    }
-    if (item.reasoningEffort != null) member.reasoningEffort = text(item.reasoningEffort, '推理等级', 128)
-    if (item.permissionPreset != null) member.permissionPreset = text(item.permissionPreset, '权限等级', 128)
-    if (!member.preset && !member.model) throw new Error(`请选择「${name}」的角色或模型`)
-    return member
+    return newMemberDraft(item, name)
   })
   const leaderIndex = draft.leaderIndex ?? 0
   if (!Number.isSafeInteger(leaderIndex)) throw new Error('组长必须是频道成员')
@@ -624,9 +627,40 @@ function hasLiveChildren(channel, row) {
   return false
 }
 
+// Accept an id, never a client-supplied excerpt. Mirror the public timeline's
+// generated assignment rows; do not read private chats or discussion turns.
+export function publicQuote(channel, id, taskId) {
+  if (id === undefined) return undefined
+  if (typeof id !== 'string' || !id || id.length > 128) throw new Error('引用标识无效')
+  let source = channel.messages.find(m => m.id === id && ['message', 'assignment', 'result', 'question', 'answer', 'thread'].includes(m.kind))
+  let planned
+  if (!source && id.startsWith('planned-')) {
+    planned = channel.tasks.find(t => t.id === id.slice(8) && t.parentId &&
+      (t.kind === 'execution' || t.kind === 'report' || t.replyDiscussionId))
+    if (planned && channel.messages.find(m => m.id === planned.sourceId)?.kind !== 'assignment') {
+      source = { author: planned.assignedBy, text: planned.instruction || planned.goal }
+    }
+  }
+  if (!source) throw new Error('当前频道中找不到引用的消息，请重新选择。')
+  if (taskId) {
+    const task = channel.tasks.find(t => t.id === taskId)
+    const matches = planned ? planned.id === taskId : source.kind === 'assignment'
+      ? task?.sourceId === id : source.taskId ? source.taskId === taskId
+        : task && [task.requestId, task.sourceId, task.resultId, task.questionId].includes(id)
+    if (!matches) throw new Error('引用消息不属于所选任务。')
+  }
+  const body = typeof source.text === 'string' ? source.text : ''
+  const author = source.author?.name
+  return { id, author: typeof author === 'string' ? author.slice(0, 256) : '成员',
+    text: body.slice(0, 1200), truncated: body.length > 1200, hasFiles: Boolean(source.files?.length) }
+}
+
 export function post(channel, args) {
   if (!validChannelId(args.id)) throw new Error('消息标识无效')
   const existing = channel.messages.find(m => m.id === args.id)
+  if (existing && existing.quote?.id !== args.quoteId) throw new Error('消息标识已用于其他引用')
+  if (args.answerTo && args.quoteId !== undefined) throw new Error('请在原任务卡上单独答复问题')
+  const quote = existing ? existing.quote : publicQuote(channel, args.quoteId)
   const files = fileReferences(args.files)
   const body = files.length && (args.text === undefined || typeof args.text === 'string' && !args.text.trim())
     ? '' : text(args.text, '消息')
@@ -728,6 +762,7 @@ export function post(channel, args) {
     }
     return { duplicate: true, message: existing }
   }
+  if (!chosen.size && !channel.leaderId) throw new Error('组长空缺，请先指定组长或替换补位。')
   if (!chosen.size) chosen.add(channel.leaderId)
   const owners = [...chosen].map(id => {
     const found = members.find(m => m.id === id)
@@ -735,6 +770,7 @@ export function post(channel, args) {
     return found
   })
   const row = message(channel, human, body, 'message', null, args.id, files)
+  if (quote) row.quote = quote
   row.targets = targets
   if (continuous) {
     row.explicitTargets = explicitTargets
@@ -909,6 +945,21 @@ export class ChannelStore {
 
   writeDiscussionTurn(cwd, channelId, contentId, body) {
     return this.publish(this.discussionTurnPath(cwd, channelId, contentId), body)
+  }
+
+  // Verify each existing parent, including the workspace itself. A broken link,
+  // an unreadable directory or an offline workspace is not evidence of deletion.
+  async missingChannelRecord(cwd, id) {
+    const file = this.path(cwd, id)
+    let parent = cwd
+    await uploadDirectory(cwd, [])
+    for (const part of ['.dsh-group', 'channels']) {
+      const child = join(parent, part)
+      if (!await uploadEntry(child)) return !(await readdir(parent)).some(name => name.toLowerCase() === part)
+      await uploadDirectory(parent, [part])
+      parent = child
+    }
+    return !await uploadEntry(file) && !await uploadEntry(`${file}.removed`)
   }
 
   async assertUploadChannel(cwd, id) {

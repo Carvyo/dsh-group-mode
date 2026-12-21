@@ -4,7 +4,7 @@
 
 Bring several DeepSeek Harness (DSH) sessions into one channel. Give the lead a goal to break down, or assign a task directly to a member. Members work in their own sessions. The channel keeps the request, discussion, handoffs and results together.
 
-**Current source: `0.3.7-rc.5` · Requires DSH `0.3.0-rc.4`** · [Changelog (Chinese)](./CHANGELOG.md) · [MIT](./LICENSE)
+**Current source: `0.3.7-rc.14` · Requires DSH `0.3.0-rc.4`** · [Changelog (Chinese)](./CHANGELOG.md) · [MIT](./LICENSE)
 
 **Keep talking while work is in progress.** Ask the lead for a private status update or discuss an open task in the channel. Once you decide what to change, update the original task. Its history shows when the change was saved, received and confirmed.
 
@@ -16,7 +16,7 @@ Check your **DSH version** first. The plugin and DSH use different version numbe
 
 | DSH host | Group Mode | Where to get it |
 | --- | --- | --- |
-| `0.3.0-rc.4` | `0.3.7-rc.5` candidate | Pack this repository as described below. |
+| `0.3.0-rc.4` | `0.3.7-rc.14` candidate | Pack this repository as described below. |
 | `0.3.0-rc.2` | `0.3.7-rc.3` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/118b25c491ca6e5b9f5bf81914cdaa46b694c50b). |
 | `0.3.0-rc.1` | `0.3.7-rc.2` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/48736b8fa70e2eaa34ec2f0616c2caf7229eb280). |
 | `0.2.2-rc.5` | `0.3.5` | [Previous package](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.5/dsh-group-mode-0.3.5.tgz) · [Previous instructions](https://github.com/Carvyo/dsh-group-mode/blob/v0.3.5/README.en.md) |
@@ -27,7 +27,7 @@ Check your **DSH version** first. The plugin and DSH use different version numbe
    npm pack --ignore-scripts
    ```
 
-2. Wait for active tasks, chats and background jobs to finish. In **Plugins → Add plugin → Install third-party plugin**, enter the absolute local path to `dsh-group-mode-0.3.7-rc.5.tgz`. Upgrade `dsh-group-mode` in place. Do not install it alongside the differently named `@local/dsh-group-mode`.
+2. Wait for active tasks, chats and background jobs to finish. In **Plugins → Add plugin → Install third-party plugin**, enter the absolute local path to `dsh-group-mode-0.3.7-rc.14.tgz`. Upgrade `dsh-group-mode` in place. Do not install it alongside the differently named `@local/dsh-group-mode`.
 3. Fully quit and restart DSH once. For a Web deployment, restart the host process. Reloading the page alone does not update running agents. Reopen your existing channel; there is no need to recreate members or history.
 
 If using [npm](https://www.npmjs.com/package/dsh-group-mode), check that the version you need is listed and matches your host. The default npm version can differ from this Git candidate. For the Web CLI, use `dsh plugin --profile web add <package@version-or-local-tarball-path>`.
@@ -36,11 +36,12 @@ If using [npm](https://www.npmjs.com/package/dsh-group-mode), check that the ver
 
 1. Open **Channels → New group** (频道 → 新建小组) in the sidebar. Name the channel and select a workspace. To register a different folder, use the first option in the workspace menu (**＋ 添加工作区…**).
 2. For each member, choose a role, pick a model, use an existing session from the selected workspace, or fork a session into an independent copy. A linked or forked member can be the lead, even if it is the only member.
-3. Send a request in the channel. Press `Enter` to send, or `Shift+Enter` or `Ctrl+Enter` to insert a line break. Select a member's name to open their session, edit their profile, or change how they run tasks.
+3. Open **Advanced settings** for instructions, request handling, reasoning and permissions. In an empty channel you can optionally add instructions, introduce members or select a model using the setup shortcuts.
+4. Check the recipient preview below the composer. Leading mentions assign work; multiple members plan together, while a broadcast creates separate tasks. Press `Enter` to send, or `Shift+Enter` or `Ctrl+Enter` to insert a line break.
 
 ## Choosing a role or session
 
-Changing a member’s selection shows an explanation and example for that member. Expand **Which role or session should I choose?** to compare all available choices without changing the form.
+The compact roster prefers the standard assistant and shows required model or source selectors immediately. In **Advanced settings**, expand **Which role or session should I choose?** to compare all available choices without changing the form.
 
 - **Start fresh:** choose Standard for everyday work, Add by model to pick a particular model, or the channel member preset to use the default model. PTC combines tool calls in a program; Minimal emphasizes a persistent shell; Cordis is for developing DSH plugins and inspecting the host.
 - **Start with history:** link an eligible session in the channel’s workspace to continue in the original conversation. Fork to explore another approach in a separate conversation. A fork copies conversation history, not workspace files.
@@ -81,7 +82,25 @@ Only the current lead has cross-turn management tools. Give explicit instruction
 - **Share files.** Paste or upload attachments, or reference existing workspace files. Members can submit files they created during a task or point to files already in the workspace. Supported images appear as thumbnails that open at full size.
 
 - **Channel settings.** Channel rules appear first, with explanations for both request-handling modes. The member list starts collapsed and scrolls within its own panel when expanded.
-- **Remove a channel.** Finish or cancel open tasks and pending forks, then wait for idle members. Choose **Settings and members → Remove channel** and confirm the name. Only the channel entry is archived. Member chats remain available and can join other channels. The record stays at `.dsh-group/channels/<id>.json.removed`; attachments and discussion files are unchanged. Removal cannot be undone in the plugin, even by unarchiving the entry.
+- **Reading and copying.** Common Markdown headings, lists, quotes, links and code blocks render without loading remote images or executing HTML. Copy plain text, raw Markdown or individual code blocks. Long messages fold until expanded; source jumps reveal them automatically.
+- **Attachments.** Drop local files in the channel to stage them, then send manually. No folders. Upload at most 12 files, 20 MiB each and 50 MiB total. Files and workspace references together are limited to 24 items.
+- **People.** Right-click an active member’s avatar to mention them or open their chat. Member overview shows settings, tasks, context use and recent delivery in one place. For linked chats, check current settings in the original session.
+- **Reminders.** Open a completed task, question or pending confirmation from its reminder. Dismissing the reminder does not answer or approve anything.
+- **Deleted member chat.** Permanent deletion removes the member from the active roster, including on recovery. Select **Fill vacancy** or dismiss the notice. If the lead is gone, explicitly pick another lead or fill the lead vacancy. A new member does not inherit old tasks or private chats. Channel history remains; transfer eligible paused work or cancel and reassign. Archiving is not deletion.
+- **Organize.** Drag to reorder members or use Alt+Up/Down. The member menu lets you choose text, emoji, color or a small local photo. Pin and reorder channels from the channel menu; collapse workspaces by their headings. Browser-local presentation does not change assignments or leadership.
+- **Batch member settings.** Review model, reasoning and permission changes before saving. Permission changes require an extra confirmation. Busy members apply saved changes after their turn. Check individual application failures in the roster.
+- **History and results.** Filter archived tasks by member, recent activity and outcome, or browse public deliveries, open files and jump to their source tasks or messages.
+- **Reading.** The channel list separates unread messages from questions awaiting your answer. Initial history and your own messages do not count. Scroll up to read without being pulled back, then jump to the latest message. Read cursors are stored locally without message text.
+- **Drafts.** Unsent composer text survives channel and private chat switches in the current window. Opt into plain-text browser storage per channel under Channel appearance → Composer to restore it on the same site after restart. Turning this off deletes the stored copy. No attachments, file references, private notes or quote dialog text are saved.
+- **Search.** Use the magnifier to filter public messages by keyword, author or type. Select a result to jump to its source. Private chats and attachment contents are not searched.
+- **Quote and reply.** Right-click a message or use its reply button. Discuss an open task with the lead or create a new task. Quoted text is limited to 1,200 characters; quoted mentions and files are not forwarded as assignments or attachments. Use the task card to answer a question.
+- **Redacted diagnostics.** In Settings and members, review a snapshot of local counts and states, then copy it or export JSON. Update snapshot recalculates from the current screen. Missing channels and list errors offer limited reports. Names, IDs, paths, model configuration, messages and raw errors are excluded. Nothing is uploaded automatically. Share only the reviewed report, not a full screenshot.
+- **New member.** Choose Add member → New member, enter a name and select a preset or a model. No existing chat is required.
+- **Replace member.** From the member menu or roster, create a new session, link one or make an immediate copy. The original member leaves only once the new session is ready. Chats and historical task ownership stay intact; introductions are not transferred. Wait for the member to be idle and finish related tasks and discussions first. Replacing the lead requires all tasks to be closed and transfers leadership automatically.
+- **Missing source channel record.** Confirm a session-only fork to copy the existing conversation without appending the old channel's public messages. Alternatively, cancel and restore the record before retrying. Deferred forks offer this choice under Settings and members.
+- **Members still claimed.** Once the old channel session is permanently deleted, link its idle members again without deleting workspace files. If only the directory is missing, open the old channel and restore the backup or confirm archiving the broken entry. All channels in a workspace share `.dsh-group`.
+- **Channel menu.** Right-click a channel, click **⋯** or focus its name and press Shift+F10 to rename it, add members, open settings or disband the group. Renaming preserves history, tasks and linked, forked or customized member titles.
+- **Remove a channel.** Finish or cancel open tasks and pending forks, then wait for idle members. Choose **Disband group (remove channel)** in the menu or settings and confirm the name and workspace. Only the channel entry is archived. Member chats remain available and can join other channels. The record stays at `.dsh-group/channels/<id>.json.removed`; attachments and discussion files are unchanged. Removal cannot be undone in the plugin, even by unarchiving the entry.
 - **Channel appearance.** Expand the appearance panel to change the conversation layout, task panel position, colors and background, or composer height. Drag to adjust the message width.
 - **Composer.** The composer grows as text wraps. You can lock its height in the channel appearance settings.
 

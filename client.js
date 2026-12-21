@@ -541,6 +541,49 @@ window.__ModuleLoader__.load({
       .gc-start .gc-button::after{content:'›';margin-inline-start:auto;color:var(--gc-muted)}
       .gc-modal [data-gc-guide]:focus{scroll-margin-block:84px 44px;outline:2px solid var(--gc-accent);outline-offset:2px}
       .gc-main>.gc-error{margin:6px 14px}
+      .gc-main>.gc-workspace[hidden]{display:none}
+      .gc-modes{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 12px;border-block-end:1px solid var(--gc-divider);background:var(--gc-surface)}
+      .gc-mode-switch{display:flex;flex-wrap:wrap;gap:2px;padding:2px;border-radius:10px;background:var(--gc-panel)}
+      .gc-mode-switch .gc-button{display:inline-flex;align-items:center;gap:5px;background:transparent;border-color:transparent;font-size:12px;min-height:28px;padding:4px 12px}
+      .gc-mode-switch .gc-button[aria-pressed=true]{background:var(--gc-surface);border-color:var(--gc-user-border);color:var(--gc-accent-text);box-shadow:0 1px 3px var(--gc-soft-shadow);font-weight:650}
+      .gc-mode-switch .gc-button[data-running]::after{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:var(--gc-ok)}
+      .gc-modes .gc-small{font-size:12px;overflow-wrap:anywhere}
+      .gc-modes .gc-mode-active{color:var(--gc-ok)}
+      .gc-lounge{min-width:0;min-height:0;flex:1;display:flex;flex-direction:column;--gc-track-width:min(940px,calc(100% - 32px));overflow:auto;overscroll-behavior:contain}
+      .gc-lounge-controls,.gc-lounge-composer,.gc-lounge-line{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;min-width:0;overflow-wrap:anywhere}
+      .gc-lounge-controls{flex:none;box-sizing:border-box;width:var(--gc-track-width);margin-inline:auto;padding:6px 0}
+      .gc-lounge-state{flex:1 1 210px;min-width:0;line-height:1.6;font-size:12px;overflow-wrap:anywhere}
+      .gc-lounge-state strong{margin-inline-end:8px;color:var(--gc-accent-text)}
+      .gc-lounge .gc-message-area{min-height:112px}
+      .gc-lounge .gc-message[data-summary]{border-inline-start:3px solid var(--gc-ok)}
+      .gc-lounge .gc-small{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+      .gc-lounge .gc-button{min-height:28px;font-size:12px;padding:4px 9px}
+      .gc-lounge-round{display:flex;gap:8px;align-items:center;justify-content:center;color:var(--gc-muted);font-size:12px;margin:6px auto 14px}
+      .gc-lounge-round::before,.gc-lounge-round::after{content:'';height:1px;flex:1;background:var(--gc-divider)}
+      .gc-lounge-intro{max-width:540px;margin:clamp(8px,8dvh,78px) auto 8px;padding-inline:12px;line-height:1.7;overflow-wrap:anywhere}
+      .gc-lounge-intro h3{margin:0 0 4px;font-size:17px}
+      .gc-lounge-intro p,.gc-lounge-note p{margin:4px 0}
+      .gc-lounge .gc-lounge-composer{width:var(--gc-track-width);margin:6px auto 10px;max-height:48dvh;overflow:auto;overscroll-behavior:contain;flex:none;flex-flow:column nowrap;align-items:stretch}
+      .gc-lounge-composer>*{flex-shrink:0;min-width:0;max-width:100%}
+      .gc-lounge-line>label{display:flex;align-items:center;gap:5px;min-width:0;font-size:12px;color:var(--gc-muted)}
+      .gc-lounge-line .gc-select{min-width:60px;width:auto;max-width:180px;padding:4px 7px;overflow:hidden;text-overflow:ellipsis}
+      .gc-lounge-line label:first-child{flex:1 1 146px}
+      .gc-lounge-line label:first-child .gc-select{flex:1;max-width:260px}
+      .gc-lounge-composer textarea{min-height:56px;max-height:22dvh;resize:vertical;font:inherit;line-height:1.5;box-sizing:border-box}
+      .gc-lounge-note{font-size:12px;color:var(--gc-muted);line-height:1.55;overflow-wrap:anywhere}
+      .gc-lounge-note summary{cursor:pointer;color:var(--gc-accent-text)}
+      .gc-lounge-footer{justify-content:flex-end}
+      .gc-lounge-footer>.gc-small:first-child{flex:1 1 168px}
+      .gc-modal.gc-promote{width:min(520px,calc(100vw - 24px))}
+      .gc-promote::backdrop{background:color-mix(in srgb,var(--gc-ink) 28%,transparent)}
+      .gc-promote textarea{resize:vertical;min-height:104px;max-height:42dvh;line-height:1.55}
+      @container gc-reading (max-width:560px){
+        .gc-lounge{--gc-track-width:calc(100% - 18px)}
+        .gc-modes{padding:4px 8px;gap:3px 6px}
+        .gc-mode-switch .gc-button{padding-inline:8px}
+        .gc-modes .gc-mode-caption{display:none}
+        .gc-lounge-composer{padding:7px;margin-bottom:6px}
+      }
       .gc-workspace{
         display:grid;flex:1;min-width:0;min-height:0;
         --gc-reading-span:100cqi;
@@ -1251,6 +1294,8 @@ window.__ModuleLoader__.load({
     const composerDrafts = createComposerDrafts(() => window.localStorage)
 
     function removeComposerDraft(ctx, workspaceId, channelId, sessionId) {
+      const key = readCursorKey({ workspaceId, channel: { id: channelId, sessionId } })
+      loungeSessions.delete(key)
       if (!rosterPreferences.drop(rosterStorageKey(workspaceId, channelId, sessionId))) {
         ctx.contextMenus.notify(textFor(ctx, 'roster.clearFailed'))
       }
@@ -1461,6 +1506,32 @@ window.__ModuleLoader__.load({
     const LOCALE_NS = 'groupChannel'
     const dictionaries = {
       zh: {
+        'lounge.modes': '频道模式', 'lounge.work': '工作', 'lounge.seminar': '研讨', 'lounge.chat': '闲聊',
+        'lounge.workHint': '派发任务、跟踪进度与交付', 'lounge.seminarHint': '轮流讨论，最后一次由组长总结', 'lounge.chatHint': '自由接话，不创建任务',
+        'lounge.active': '{mode}进行中', 'lounge.pausedTab': '{mode}已暂停', 'lounge.switch': '切换模式会先暂停本轮',
+        'lounge.running': '进行中', 'lounge.paused': '已暂停', 'lounge.done': '本轮完成', 'lounge.ended': '已结束',
+        'lounge.calls': '{used}/{limit} 次', 'lounge.skip': '跳过 {count} 次', 'lounge.tokens': '累计 {count} tokens', 'lounge.unknown': 'tokens 未知',
+        'lounge.speaking': '{name} 正在发言…', 'lounge.speaker': '发言人', 'lounge.first': '首位', 'lounge.next': '下一位', 'lounge.auto': '组长优先',
+        'lounge.onSend': '插话后发言', 'lounge.scheduled': '沿用安排', 'lounge.partial': '已报告 {count} tokens（部分未知）',
+        'lounge.recheck': '轮次或状态已变化，草稿已保留。请核对后点击发送按钮。', 'lounge.reconfirm': '轮次或状态已变，确定按当前状态发送？此操作可能开启新一轮并产生费用。',
+        'lounge.pause': '暂停', 'lounge.resume': '继续', 'lounge.end': '结束本轮', 'lounge.summarize': '请组长总结', 'lounge.summary': '组长总结',
+        'lounge.new': '新一轮', 'lounge.start': '开始{mode}', 'lounge.interject': '插话', 'lounge.append': '补充发言', 'lounge.limit': '最多次数',
+        'lounge.chatIntro': '聊点什么？', 'lounge.chatPrompt': '发起话题，成员可以接话，也可以跳过。可指定首位发言人，随时插话或暂停。',
+        'lounge.seminarIntro': '想一起探讨什么？', 'lounge.seminarPrompt': '输入议题，让成员交流观点，组长用最后一次机会总结。只选 1 次时直接总结。',
+        'lounge.newText': '输入{mode}话题…', 'lounge.moreText': '补充观点或改变话题…', 'lounge.fresh': '新话题，不带上文',
+        'lounge.freshHint': '从这条消息重新开始上下文，旧记录仍可见。', 'lounge.privacy': '仅文字 · 不派工、不调用工具 · 每次发言可能产生模型费用',
+        'lounge.detail': '各模式独立保留最近 200 条。向当前发言者的模型提供同模式近期内容（最多 16 条、8000 字）、成员名和该成员简介；不带附件、私聊或工作消息。开启新话题会重置后续上下文，不删除记录。',
+        'lounge.cost': '每次输出上限 768 tokens，研讨总结 1024。跳过、失败、打断和总结均计次数。切换模式会暂停，切换频道仍可能在后台继续并产生费用。',
+        'lounge.background': '切换频道仍会继续 · 切换模式会暂停', 'lounge.break': '插话会打断当前发言，已请求的次数不退回。',
+        'lounge.keepPaused': '补充后仍暂停。可选下一位再点「继续」。', 'lounge.exhausted': '次数已用完，请等待本轮结束或手动结束后开启新一轮。',
+        'lounge.lead': '请先指定一位已就绪、未归档的组长。', 'lounge.missing': '所选成员已不可用，请重新选择。', 'lounge.sync': '已提交，正在同步…',
+        'lounge.foreign': '另一个模式正在运行，请先暂停或结束。', 'lounge.blocked': '请先暂停或结束本轮，再转为任务。',
+        'lounge.promote': '转为任务', 'lounge.review': '确认转为工作任务', 'lounge.target': '频道「{channel}」 · 仅交给组长「{name}」',
+        'lounge.scope': '仅将下方文字发到工作模式，生成一张正式任务单。@ 不触发广播，不附带其他对话。组长可能使用工具或委派工作，请核对内容。',
+        'lounge.stale': '原消息、组长或轮次已变更，请重新打开确认。', 'lounge.task': '任务内容', 'lounge.confirm': '确认派给组长',
+        'lounge.discard': '放弃修改后的任务内容？', 'lounge.promoted': '已转为工作任务', 'lounge.view': '查看工作任务',
+        'lounge.nominate': '指定「{name}」发言', 'lounge.nowork': '研讨与闲聊只支持文字，附件请在工作模式添加。',
+        'lounge.long': '超过 {max} 字，请先精简。', 'lounge.context': '本轮会带上同模式近期记录', 'lounge.onlySummary': '最后一次由组长总结',
         'follow.thread': '继续讨论', 'follow.revise': '变更原单', 'follow.post': '发到频道', 'follow.save': '下达变更',
         'quote.title': '引用回复', 'quote.new': '新建任务', 'quote.send': '发送新任务', 'quote.source': '跳到引用原文',
         'md.copyText': '复制正文', 'md.copyRaw': '复制 Markdown', 'md.copyCode': '复制代码', 'md.code': '代码',
@@ -1867,6 +1938,32 @@ window.__ModuleLoader__.load({
         'search.count': '共 {total} 条 · 最新在前 · 点击定位原文', 'search.more': '加载更多（还有 {count} 条）',
       },
       en: {
+        'lounge.modes': 'Channel mode', 'lounge.work': 'Work', 'lounge.seminar': 'Seminar', 'lounge.chat': 'Chat',
+        'lounge.workHint': 'Assign, track and deliver work', 'lounge.seminarHint': 'Discuss in turns, with the lead summarizing last', 'lounge.chatHint': 'Free conversation without tasks',
+        'lounge.active': '{mode} running', 'lounge.pausedTab': '{mode} paused', 'lounge.switch': 'Changing modes pauses this round first',
+        'lounge.running': 'Running', 'lounge.paused': 'Paused', 'lounge.done': 'Round complete', 'lounge.ended': 'Ended',
+        'lounge.calls': '{used}/{limit} calls', 'lounge.skip': '{count} skipped', 'lounge.tokens': '{count} tokens used', 'lounge.unknown': 'Token usage unknown',
+        'lounge.speaking': '{name} is speaking…', 'lounge.speaker': 'Speaker', 'lounge.first': 'First', 'lounge.next': 'Next', 'lounge.auto': 'Lead first',
+        'lounge.onSend': 'After interjection', 'lounge.scheduled': 'As scheduled', 'lounge.partial': '{count} tokens reported (partial)',
+        'lounge.recheck': 'Round changed. Your draft was kept. Review it and click the send button.', 'lounge.reconfirm': 'The round changed. Send in its current state? This may start a new round and incur charges.',
+        'lounge.pause': 'Pause', 'lounge.resume': 'Resume', 'lounge.end': 'End round', 'lounge.summarize': 'Ask lead to summarize', 'lounge.summary': 'Lead summary',
+        'lounge.new': 'New round', 'lounge.start': 'Start {mode}', 'lounge.interject': 'Interject', 'lounge.append': 'Add a note', 'lounge.limit': 'Call limit',
+        'lounge.chatIntro': 'What’s on your mind?', 'lounge.chatPrompt': 'Members can respond or pass. Choose the first speaker, interject or pause whenever you need.',
+        'lounge.seminarIntro': 'What should the group discuss?', 'lounge.seminarPrompt': 'Members exchange ideas and the lead summarizes on the last call. A one-call seminar only produces a summary.',
+        'lounge.newText': 'Enter a topic for {mode}…', 'lounge.moreText': 'Add a thought or redirect the conversation…', 'lounge.fresh': 'Fresh topic, skip prior context',
+        'lounge.freshHint': 'Restart the context here while keeping prior messages visible.', 'lounge.privacy': 'Text only · No tasks or tools · Model calls may incur charges',
+        'lounge.detail': 'Each mode retains its last 200 messages. The speaker’s model receives recent messages in this mode (up to 16 messages / 8,000 characters), roster names and the speaker’s introduction. No files, private chats or work messages. A fresh topic resets subsequent context, not history.',
+        'lounge.cost': 'Output limit: 768 tokens per call, 1,024 for a seminar summary. Passes, failures, interruptions and summaries count. Switching modes pauses a round; switching channels can leave it running and incurring charges.',
+        'lounge.background': 'Other channels: keeps running · Other modes: pauses', 'lounge.break': 'Interjecting interrupts the speaker. Started calls still count.',
+        'lounge.keepPaused': 'Adding a note will not resume this round.', 'lounge.exhausted': 'No calls left. Wait for the round to finish or end it to start another.',
+        'lounge.lead': 'Choose a ready, unarchived lead first.', 'lounge.missing': 'The selected speaker is unavailable. Choose again.', 'lounge.sync': 'Submitted. Syncing…',
+        'lounge.foreign': 'Another mode is running. Pause or end it first.', 'lounge.blocked': 'Pause or end the round before creating a task.',
+        'lounge.promote': 'Make task', 'lounge.review': 'Review work task', 'lounge.target': 'Channel “{channel}” · Lead only: {name}',
+        'lounge.scope': 'Only this text becomes a work task. Mentions do not broadcast. Review it carefully: the lead may use tools or delegate work.',
+        'lounge.stale': 'The message, lead or round changed. Open the confirmation again.', 'lounge.task': 'Task description', 'lounge.confirm': 'Assign to lead',
+        'lounge.discard': 'Discard edits to this task?', 'lounge.promoted': 'Work task created', 'lounge.view': 'View work task',
+        'lounge.nominate': 'Choose {name} to speak', 'lounge.nowork': 'Chat and Seminar are text only. Attach files in Work.',
+        'lounge.long': 'Over {max} characters. Shorten the text first.', 'lounge.context': 'Includes recent messages from this mode', 'lounge.onlySummary': 'The lead summarizes on the final call',
         'follow.thread': 'Continue discussion', 'follow.revise': 'Update task', 'follow.post': 'Post to channel', 'follow.save': 'Apply update',
         'quote.title': 'Quote and reply', 'quote.new': 'New task', 'quote.send': 'Send new task', 'quote.source': 'Go to quoted message',
         'md.copyText': 'Copy text', 'md.copyRaw': 'Copy Markdown', 'md.copyCode': 'Copy code', 'md.code': 'Code',
@@ -2567,9 +2664,18 @@ window.__ModuleLoader__.load({
           }
         }
 
-        void refresh()
-        const timer = setInterval(refresh, 4000)
-        return () => { alive = false; clearInterval(timer) }
+        let timer
+        const poll = async () => {
+          await refresh()
+          if (!alive) return
+          const active = document.visibilityState === 'visible' && [...latestRows.current.values()].some(row => {
+            const rooms = row.channel?.lounges
+            return !row.offline && !row.error && (rooms?.chat?.round?.status === 'running' || rooms?.seminar?.round?.status === 'running')
+          })
+          timer = setTimeout(poll, active ? 900 : 4000)
+        }
+        void poll()
+        return () => { alive = false; clearTimeout(timer) }
       }, [ctx, sessions.ids.join('|'), workspaceKey, appState.refreshToken, enabled])
 
       return state
@@ -5874,7 +5980,7 @@ window.__ModuleLoader__.load({
     // a source record, serialize a caught error or derive a key from user data.
     function diagnosticSnapshot({ channel, sessions, workspace, archivedIds, activities, missing, listFailure, readWarning, archived }, now) {
       const report = {
-        format: 'dsh-group-diagnostics/1', plugin: '0.3.7-rc.14', targetDSH: '0.3.0-rc.4',
+        format: 'dsh-group-diagnostics/1', plugin: '0.3.7-rc.15', targetDSH: '0.3.0-rc.4',
         record: channel ? readWarning ? 'cached' : 'available' : listFailure ? 'list' : missing ? 'missing' : 'unreadable',
         workspace: listFailure ? 'unknown' : workspace ? 'mapped' : 'unmapped',
         entry: listFailure ? 'unknown' : archived ? 'archived' : 'active',
@@ -8410,6 +8516,281 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // Per-window presentation and unsent text only. Neither lounge mode uses
+    // the Work composer, broadcast, upload receipts, or local draft storage.
+    const loungeSessions = new Map()
+    function loungeSession(key) {
+      if (!loungeSessions.has(key)) {
+        const draft = () => ({ text: '', limit: 5, memberId: '', fresh: false, revision: 0 })
+        loungeSessions.set(key, { mode: 'work', seminar: draft(), chat: draft() })
+      }
+      return loungeSessions.get(key)
+    }
+
+    // A successful command can precede the next directory snapshot. In this
+    // gap switching away must pause the *new* round, not the one still drawn.
+    function loungeReceipt(args, round, operations = []) {
+      const running = ['start', 'resume', 'summarize'].includes(args.action) || args.action === 'interject' && round?.status === 'running'
+      return { id: args.id, roundId: args.action === 'start' ? args.id : args.roundId, running, previous: operations.at(-1)?.id }
+    }
+
+    function loungePending(channel, input) {
+      const receipt = input?.receipt, ops = channel.loungeOperations ?? []
+      if (!receipt || ops.some(op => op.id === receipt.id)) return null
+      // A long absence may outlive the Host's bounded replay log.
+      if (ops.length >= 128 && !ops.some(op => op.id === receipt.previous)) return null
+      return receipt
+    }
+
+    function loungePauseTarget(channel, mode, input) {
+      const pending = loungePending(channel, input)
+      if (pending) return pending.running ? pending.roundId : null
+      const round = channel.lounges?.[mode]?.round
+      return round?.status === 'running' ? round.id : null
+    }
+
+    function loungeView(channel, mode, archived, input) {
+      const room = channel.lounges?.[mode]
+      const round = room?.round
+      const running = round?.status === 'running', paused = round?.status === 'paused'
+      const open = running || paused
+      const choices = channel.members.filter(m => m.ready && !m.removedAt && !m.sessionDeletedAt && !archived.includes(m.sessionId))
+      const leader = choices.find(m => m.id === channel.leaderId)
+      const other = mode === 'chat' ? 'seminar' : 'chat'
+      const blocked = channel.lounges?.[other]?.round?.status === 'running'
+      const remaining = open ? Math.max(0, round.limit - round.used) : input.limit
+      const summaryOnly = mode === 'seminar' && (remaining === 1 || open && round.summarizing === true)
+      const context = JSON.stringify([round?.id, round?.status, round?.revision])
+      const outdated = Boolean(input.text && input.context && input.context !== context)
+      const missing = Boolean(!summaryOnly && input.memberId && !choices.some(m => m.id === input.memberId))
+      const unavailable = channel.rulesVersion !== 3 || archived.includes(channel.sessionId) || !leader
+      const reason = blocked ? 'foreign' : unavailable ? 'lead' : !remaining ? 'exhausted' : missing ? 'missing' : ''
+      const action = open ? 'interject' : 'start'
+      return { room, messages: room?.messages ?? [], round, running, paused, open, choices, leader, blocked,
+        action, remaining, summaryOnly, reason, missing, context, outdated,
+        canPromote: !blocked && !running && !unavailable,
+        canResume: paused && !blocked && !unavailable && !missing && remaining > 0,
+        canSummarize: open && mode === 'seminar' && !blocked && !unavailable && remaining > 0,
+        canSend: !reason && Number.isInteger(input.limit) && input.limit >= 1 && input.limit <= 10
+          && input.text.length <= 2000 && Boolean(input.text.trim()),
+      }
+    }
+
+    function loungeSubmit(mode, view, input) {
+      if (!view.canSend) return null
+      return { op: 'lounge', mode, action: view.action, roundId: view.round?.id ?? null, text: input.text.trim(),
+        ...(view.open ? { expectedStatus: view.round.status, revision: view.round.revision } : {}),
+        ...(!view.summaryOnly && input.memberId ? { memberId: input.memberId } : {}),
+        ...(!view.open ? { limit: input.limit, ...(input.fresh ? { fresh: true } : {}) } : {}) }
+    }
+
+    function loungePromotion(mode, view, target, text) {
+      if (!view.canPromote || target.leaderId !== view.leader?.id || target.leaderName !== view.leader.name
+        || target.roundId !== (view.round?.id ?? null) || !text.trim() || text.length > 4000
+        || !view.messages.some(m => m.id === target.id && !m.promotedId && m.text === target.text)) return null
+      return { op: 'lounge', mode, action: 'promote', roundId: target.roundId, messageId: target.id,
+        text: text.trim(), confirm: true, leaderId: target.leaderId }
+    }
+
+    function loungeRequest(draft, args) {
+      const signature = JSON.stringify(args)
+      if (draft.request?.signature !== signature) draft.request = { signature, id: crypto.randomUUID() }
+      return { ...args, id: draft.request.id }
+    }
+
+    function LoungePromotionDialog({ ctx, mode, channel, view, target, busy, error, run, close }) {
+      const t = (key, params) => textFor(ctx, 'lounge.' + key, params)
+      const dialog = React.useRef(null), heading = React.useId()
+      const [text, setText] = React.useState(target.text)
+      const request = React.useRef({})
+      const args = loungePromotion(mode, view, target, text)
+      const dismiss = () => { if (!busy && (text === target.text || window.confirm(t('discard')))) close() }
+      React.useLayoutEffect(() => {
+        const el = dialog.current
+        el.showModal()
+        el.querySelector('textarea')?.focus()
+        return () => el.close()
+      }, [])
+      const confirm = async () => {
+        if (!args || busy) return
+        if (await run(loungeRequest(request.current, args))) {
+          ctx.contextMenus.notify(t('promoted'), true)
+          close()
+        }
+      }
+      return h('dialog', { ref: dialog, className: 'gc-modal gc-promote', 'aria-labelledby': heading,
+        onCancel: event => { event.preventDefault(); dismiss() } },
+        h('div', { className: 'gc-modal-head' }, h('h2', { className: 'gc-title', id: heading }, t('review'))),
+        h('strong', null, t('target', { channel: channel.name, name: target.leaderName })),
+        h('p', null, t('scope')),
+        h('label', { className: 'gc-stack' }, t('task') + ` · ${text.length}/4000`,
+          h('textarea', { rows: 7, className: 'gc-input', disabled: busy, value: text, maxLength: 4000,
+            onChange: event => setText(event.target.value) })),
+        text.length > 4000 ? h('p', { className: 'gc-error' }, t('long', { max: 4000 }))
+          : !args && text.trim() ? h('p', { className: 'gc-error', role: 'alert' }, t('stale')) : null,
+        error && h('p', { className: 'gc-error', role: 'alert' }, error),
+        h('div', { className: 'gc-modal-actions' },
+          h('button', { type: 'button', className: 'gc-button', disabled: busy, onClick: dismiss }, textFor(ctx, 'channel.cancel')),
+          h('button', { type: 'button', className: 'gc-button gc-primary', disabled: busy || !args, onClick: confirm }, t('confirm'))))
+    }
+
+    function LoungeModes({ ctx, channel, mode, busy, change }) {
+      const t = (key, params) => textFor(ctx, 'lounge.' + key, params)
+      const active = ['seminar','chat'].find(id => channel.lounges?.[id]?.round?.status === 'running')
+      return h('div', { className: 'gc-modes' },
+        h('div', { className: 'gc-mode-switch', role: 'group', 'aria-label': t('modes') },
+          ['work','seminar','chat'].map(id => {
+            const status = channel.lounges?.[id]?.round?.status
+            const label = status === 'running' || status === 'paused' ? t(status === 'running' ? 'active' : 'pausedTab', { mode: t(id) }) : t(id)
+            return h('button', { key: id, className: 'gc-button', type: 'button', 'aria-pressed': mode === id, 'aria-label': label,
+              'data-running': status === 'running' || undefined, disabled: busy,
+              title: active === mode && id !== mode ? t('switch') : t(id + 'Hint'), onClick: () => change(id) }, t(id))
+          })),
+        active ? h('span', { className: 'gc-small gc-mode-active' }, t('active', { mode: t(active) }), active === mode && ' · ' + t('switch'))
+          : h('span', { className: 'gc-small gc-mode-caption' }, t(mode + 'Hint')))
+    }
+
+    function LoungePanel({ ctx, channel, mode, input, archived, busy, error, clearError, run, speakerRef, viewTask, avatarIndexes, onOpen }) {
+      const t = (key, params) => textFor(ctx, 'lounge.' + key, params)
+      const view = loungeView(channel, mode, archived, input)
+      const { messages, round, choices, leader, running, paused, open, summaryOnly } = view
+      const [target, setTarget] = React.useState(null)
+      const [away, setAway] = React.useState(false)
+      const [, redraw] = React.useReducer(n => n + 1, 0)
+      const field = React.useRef(null), scroll = React.useRef(null), list = React.useRef(null)
+      const pinned = React.useRef(true), composing = React.useRef(false)
+      const syncing = Boolean(loungePending(channel, input))
+      const locked = busy || syncing
+      const edit = patch => {
+        if (Object.hasOwn(patch, 'text') && (!input.text || !patch.text)) input.context = patch.text ? view.context : null
+        Object.assign(input, patch, { revision: input.revision + 1 })
+        if (error) clearError()
+        redraw()
+      }
+      React.useImperativeHandle(speakerRef, () => ({ choose(id) {
+        if (locked || composing.current || summaryOnly || target || !choices.some(m => m.id === id)) return false
+        edit({ memberId: id })
+        field.current?.focus({ preventScroll: true })
+        return true
+      } }))
+      const latest = () => {
+        const node = scroll.current
+        if (!node || !node.clientHeight) return
+        pinned.current = true
+        node.scrollTop = node.scrollHeight
+        setAway(false)
+      }
+      const position = () => {
+        const node = scroll.current
+        if (!node?.clientHeight) return
+        pinned.current = nearLatest(node)
+        setAway(!pinned.current)
+      }
+      React.useLayoutEffect(() => {
+        if (pinned.current) latest()
+        if (typeof ResizeObserver !== 'function') return
+        const observer = new ResizeObserver(() => { if (pinned.current) latest(); else position() })
+        observer.observe(scroll.current)
+        observer.observe(list.current)
+        return () => observer.disconnect()
+      }, [messages.at(-1)?.id])
+      const send = async () => {
+        const args = loungeSubmit(mode, view, input)
+        if (!args || locked || composing.current) return
+        if (view.outdated && !window.confirm(t('reconfirm'))) return
+        const payload = loungeRequest(input, args), revision = input.revision
+        if (await run(payload)) {
+          if (input.revision === revision) Object.assign(input, { text: '', memberId: '', fresh: false, request: null, context: null })
+          redraw()
+        }
+        if (ctx.sidebarRight.mounted.getSnapshot() === channel.sessionId && !document.querySelector('dialog:modal')) field.current?.focus({ preventScroll: true })
+      }
+      const control = (action, disabled = false) => h('button', { className: 'gc-button', type: 'button', disabled: locked || disabled,
+        onClick: async () => {
+          const pick = action === 'resume' && !summaryOnly && input.memberId
+          if (await run({ op: 'lounge', mode, action, roundId: round.id, expectedStatus: round.status, revision: round.revision,
+            ...(pick ? { memberId: pick } : {}), id: crypto.randomUUID() }) && pick) edit({ memberId: '' })
+        } }, t(action))
+      const name = choices.find(m => m.id === round?.speakerId)?.name
+      const submitLabel = open ? t(paused ? 'append' : 'interject') : t('start', { mode: t(mode) })
+      const reason = view.reason || (view.outdated ? 'recheck' : open ? paused ? 'keepPaused' : 'break' : '')
+      return h('section', { className: 'gc-lounge', 'aria-label': t(mode) },
+        round && h('div', { className: 'gc-lounge-controls' },
+          h('div', { className: 'gc-lounge-state', role: 'status' }, h('strong', null, t(round.status)),
+            [t('calls', round), round.skipped && t('skip', { count: round.skipped }), round.reportedCalls ? t(round.reportedCalls < round.used ? 'partial' : 'tokens', { count: round.tokens }) : t('unknown'),
+              running && name && t('speaking', { name })].filter(Boolean).join(' · ')),
+          running && control('pause'), paused && control('resume', !view.canResume),
+          open && mode === 'seminar' && control('summarize', !view.canSummarize), open && control('end'),
+          round.error && h('div', { role: 'alert', className: 'gc-error' }, round.error)),
+        h('div', { className: 'gc-message-area' },
+          h('div', { className: 'gc-messages', ref: scroll, onScroll: position,
+            onClickCapture: e => {
+              if (!e.target.closest('details.gc-long-message > summary')) return
+              pinned.current = false
+              requestAnimationFrame(position)
+            } },
+            h('div', { className: 'gc-reading-column', ref: list },
+              !messages.length && h('div', { className: 'gc-lounge-intro' }, h('h3', null, t(mode + 'Intro')), h('p', null, t(mode + 'Prompt'))),
+              messages.map((message, index) => {
+                const mine = message.author.kind === 'user', author = message.author.name
+                return h(React.Fragment, { key: message.id },
+                  index > 0 && messages[index - 1].roundId !== message.roundId && h('div', { className: 'gc-lounge-round' }, t('new')),
+                  h('article', { className: 'gc-message' + (mine ? ' gc-mine' : ''), 'data-summary': message.summary || undefined },
+                    h('header', { className: 'gc-message-meta' },
+                      !mine && h('span', { className: 'gc-message-avatar' }, h(MemberAvatar, { memberId: message.author.id, name: author, index: avatarIndexes.get(message.author.id) })),
+                      h('span', { className: 'gc-author' }, author), message.summary && h('span', { className: 'gc-badge' }, t('summary')),
+                      h('span', { className: 'gc-message-time' }, timeLabel(message.at))),
+                    h(ChannelMessageText, { ctx, text: message.text, onOpen }),
+                    h('div', { className: 'gc-message-links' },
+                      h(MessageCopy, { ctx, label: 'copyText', value: message.text, plain: true }),
+                      h(MessageCopy, { ctx, label: 'copyRaw', value: message.text }),
+                      message.promotedId ? h('button', { className: 'gc-link gc-small', type: 'button', disabled: busy,
+                        onClick: () => viewTask(message.promotedId) }, t('view'))
+                        : h('button', { className: 'gc-link gc-small', type: 'button', disabled: locked || !view.canPromote,
+                          'aria-haspopup': 'dialog', title: t(!leader ? 'lead' : !view.canPromote ? 'blocked' : 'promote'),
+                          onClick: () => { clearError(); setTarget({ id: message.id, text: message.text, roundId: round?.id ?? null,
+                            leaderId: leader.id, leaderName: leader.name }) } }, t('promote')))))
+              }))),
+          away && h('button', { type: 'button', className: 'gc-button gc-latest', onClick: latest }, textFor(ctx, 'read.latest'))),
+        h('footer', { className: 'gc-composer gc-lounge-composer' },
+          h('details', { className: 'gc-lounge-note' }, h('summary', null, t('privacy')), h('p', null, t('detail')), h('p', null, t('cost'))),
+          h('div', { className: 'gc-lounge-line' },
+            summaryOnly ? h('span', { className: 'gc-small' }, t('onlySummary'))
+              : h('label', null, t(running ? 'onSend' : paused ? 'next' : 'first'), h('select', { className: 'gc-select', value: input.memberId, disabled: locked,
+                onChange: e => edit({ memberId: e.target.value }) },
+                h('option', { value: '' }, t(paused ? 'scheduled' : 'auto')), view.missing && h('option', { value: input.memberId, disabled: true }, t('missing')),
+                choices.map(m => h('option', { key: m.id, value: m.id }, m.name)))),
+            !open && h('label', null, t('limit'), h('select', { className: 'gc-select', disabled: locked, value: input.limit,
+              onChange: e => edit({ limit: Number(e.target.value) }) }, Array.from({ length: 10 }, (_, i) => h('option', { value: i + 1, key: i }, i + 1)))),
+            !open && messages.length > 0 && h('label', { title: t('freshHint') }, h('input', { type: 'checkbox', disabled: locked,
+              checked: input.fresh, onChange: e => edit({ fresh: e.target.checked }) }), t('fresh'))),
+          h('textarea', { className: 'gc-input', rows: 2, ref: field, value: input.text, maxLength: 2000, readOnly: busy,
+            placeholder: t(open ? 'moreText' : 'newText', { mode: t(mode) }), 'aria-label': submitLabel,
+            onCompositionStart: () => { composing.current = true }, onCompositionEnd: () => { composing.current = false },
+            onChange: e => edit({ text: e.target.value }),
+            onPaste: e => { if (e.clipboardData?.files?.length) { e.preventDefault(); ctx.contextMenus.notify(t('nowork')) } },
+            onKeyDown: e => {
+              if (e.key !== 'Enter' || composing.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+              e.stopPropagation()
+              if (e.shiftKey) return
+              e.preventDefault()
+              const el = e.currentTarget
+              if (e.ctrlKey || e.metaKey || e.altKey) {
+                if (!busy && el.value.length - el.selectionEnd + el.selectionStart < 2000) {
+                  el.setRangeText('\n', el.selectionStart, el.selectionEnd, 'end'); edit({ text: el.value })
+                }
+              } else if (!e.repeat && !view.outdated) void send()
+            } }),
+          h('div', { className: 'gc-lounge-line gc-lounge-footer' },
+            h('span', { className: 'gc-small' }, syncing ? t('sync') : reason ? t(reason) : textFor(ctx, 'composer.hint')),
+            h('span', { className: 'gc-small' }, `${input.text.length}/2000`),
+            h('button', { type: 'button', className: 'gc-button gc-primary', disabled: locked || !view.canSend, onClick: send }, submitLabel)),
+          h('span', { className: 'gc-small' }, t('background'), running && ' · ' + t('blocked')),
+          error && !target && h('div', { role: 'alert', className: 'gc-error' }, error)),
+        target && h(LoungePromotionDialog, { ctx, mode, channel, view, target, busy, error, run,
+          close: () => { setTarget(null); clearError() } }))
+    }
+
     function ChannelPanel(props) {
       const sessions = props.useSessions(value => value)
       const reminderStatuses = props.useSessionStatus(value => value)
@@ -8466,6 +8847,18 @@ window.__ModuleLoader__.load({
         : channelId ? channels.rows.find(item => item.channel?.id === channelId)
           : channels.rows.find(item => item.channel)
       const channel = row?.offline ? undefined : row?.channel
+      const readKey = channel ? readCursorKey(row) : null
+      const lounge = channel?.rulesVersion === 3 ? loungeSession(readKey) : null
+      const [, refreshMode] = React.useReducer(n => n + 1, 0)
+      const speakerRef = React.useRef(null)
+      const mode = lounge?.mode ?? 'work'
+      const working = mode === 'work'
+      React.useLayoutEffect(() => {
+        if (!lounge) return
+        for (const id of ['seminar', 'chat']) {
+          if (!loungePending(channel, lounge[id])) delete lounge[id].receipt
+        }
+      }, [channel, lounge])
       const appearance = appState.channelAppearances[channel?.id] ?? DEFAULT_APPEARANCE
       const { layout, palette, taskPosition, composerLocked } = appearance
       const focus = layout === 'focus'
@@ -8501,11 +8894,10 @@ window.__ModuleLoader__.load({
       const avatarIndexes = React.useMemo(() => new Map((channel?.members ?? [])
         .map((member, index) => [member.id, index])), [channel?.members])
       const timeline = React.useMemo(() => timelineOf(channel), [channel])
-      const readKey = channel ? readCursorKey(row) : null
       const nav = React.useMemo(() => channelNavigation(channels.rows, appState.channelNav, readCounts, channel?.sessionId,
         textFor(props.ctx, 'nav.workspace')), [channels.rows, appState.channelNav, readCounts, channel?.sessionId, props.ctx])
       const incoming = readCounts.get(readKey)?.unread ?? 0
-      const readBlocked = Boolean(focusTasks || dialog || historyOpen || settingsView || filePickerOpen || previewFile || renameTarget
+      const readBlocked = Boolean(!working || focusTasks || dialog || historyOpen || settingsView || filePickerOpen || previewFile || renameTarget
         || searchSession || quoteTarget || appState.jumpMessageId)
       const readVerified = Boolean(row && !row.error && !row.offline && !channels.loading && channels.readable?.includes(row.workspaceId))
       const markVisible = React.useCallback(() => {
@@ -8559,7 +8951,7 @@ window.__ModuleLoader__.load({
       React.useLayoutEffect(() => {
         const messageId = appState.jumpMessageId
         const container = messagesRef.current
-        if (!channel || !messageId || !container || appState.selectedChannelId !== channel.id || !props.surfaceSessionId) return
+        if (!working || !channel || !messageId || !container || appState.selectedChannelId !== channel.id || !props.surfaceSessionId) return
         if (focusTasks) {
           setTaskFocusChannelId(null)
           return
@@ -8589,7 +8981,7 @@ window.__ModuleLoader__.load({
         clearTimeout(highlightTimer.current)
         highlightTimer.current = setTimeout(() => { setHighlighted(''); setJumpFeedback('') }, 2200)
         appStore.update({ jumpMessageId: '' })
-      }, [channel?.id, channel?.messages.length, appState.jumpMessageId, appState.selectedChannelId, props.surfaceSessionId, focusTasks])
+      }, [channel?.id, channel?.messages.length, appState.jumpMessageId, appState.selectedChannelId, props.surfaceSessionId, focusTasks, working])
 
       React.useEffect(() => () => clearTimeout(highlightTimer.current), [])
 
@@ -8609,7 +9001,7 @@ window.__ModuleLoader__.load({
 
       React.useLayoutEffect(() => {
         const container = messagesRef.current
-        if (!container || !readKey || focusTasks) { displayedChannel.current = null; return }
+        if (!working || !container || !readKey || focusTasks) { displayedChannel.current = null; return }
         const opened = displayedChannel.current !== readKey
         displayedChannel.current = readKey
         if (appState.jumpMessageId && appState.selectedChannelId === channel.id) return
@@ -8621,7 +9013,7 @@ window.__ModuleLoader__.load({
           if (timelineAtEnd.current) readingPositions.delete(readKey)
         }
         if (timelineAtEnd.current) scrollToLatest()
-      }, [readKey, timeline.rows.at(-1)?.id, focusTasks, appState.jumpMessageId, scrollToLatest])
+      }, [readKey, timeline.rows.at(-1)?.id, focusTasks, working, appState.jumpMessageId, scrollToLatest])
 
       React.useEffect(() => {
         const container = messagesRef.current
@@ -8679,7 +9071,7 @@ window.__ModuleLoader__.load({
         } catch (reason) {
           if (args.op === 'rename-channel') throw reason
           if (args.op === 'remove-channel') props.ctx.contextMenus.notify(`${target.name} · ${errorText(reason)}`)
-          if (target.sessionId === channel?.sessionId) setError(errorText(reason))
+          if (target.sessionId === props.ctx.sidebarRight.mounted.getSnapshot()) setError(errorText(reason))
           return false
         } finally {
           busyRef.current = false
@@ -8715,12 +9107,50 @@ window.__ModuleLoader__.load({
         return true
       }
 
+      const isForeground = () => Boolean(channel && props.surfaceSessionId === channel.sessionId
+        && props.ctx.sidebarRight.mounted.getSnapshot() === channel.sessionId)
+      const loungeCommand = async args => {
+        if (!isForeground() || lounge?.mode !== mode || busyRef.current) return false
+        if (row.error && !['pause', 'end'].includes(args.action)) { setError(row.error); return false }
+        if (args.action !== 'pause' && loungePending(channel, lounge[mode])) return false
+        if (!await command(args)) return false
+        lounge[mode].receipt = loungeReceipt(args, channel.lounges?.[mode]?.round, channel.loungeOperations)
+        refreshMode()
+        return true
+      }
+      const changeMode = async next => {
+        if (!lounge || busyRef.current || !isForeground() || lounge.mode !== mode) return false
+        if (mode === next) return true
+        const roundId = !working && loungePauseTarget(channel, mode, lounge[mode])
+        if (roundId) {
+          if (!await loungeCommand({ op: 'lounge', mode, action: 'pause', roundId, id: crypto.randomUUID() })) return false
+          if (!isForeground() || lounge.mode !== mode) return false
+        }
+        lounge.mode = next
+        setError('')
+        setTaskFocusChannelId(null)
+        refreshMode()
+        return true
+      }
+      // Returning via a work receipt or reminder is a mode change too. Keep
+      // work jumps queued until the host acknowledges pausing this round.
+      React.useEffect(() => {
+        if (working || !isForeground() || busy) return
+        const jump = appState.selectedChannelId === channel.id && appState.jumpMessageId
+        const reminder = appState.reminderTarget?.key === readKey && appState.reminderTarget.sequence === appState.openSequence && appState.reminderTarget
+        if (!jump && !reminder) return
+        void changeMode('work').then(ok => {
+          if (ok || !isForeground() || appStore.snapshot.openSequence !== appState.openSequence) return
+          if (jump && appStore.snapshot.jumpMessageId === jump) appStore.update({ jumpMessageId: '' })
+          if (reminder && appStore.snapshot.reminderTarget === reminder) appStore.update({ reminderTarget: null })
+        })
+      }, [working, readKey, appState.jumpMessageId, appState.reminderTarget, appState.selectedChannelId, props.surfaceSessionId, busy])
       const composer = React.useRef(null)
       const quickAction = React.useRef(null)
       const quickBindings = (member, sortProps, close) => {
         const target = { kind: 'group-member', value: { owner: navigationId, workspaceId: row.workspaceId, channelId: channel.id,
           anchor: channel.sessionId, memberId: member.id, sessionId: member.sessionId, name: member.name,
-          model: !member.linked && channel.rulesVersion === 3 } }
+          mode, model: !member.linked && channel.rulesVersion === 3 } }
         const bindings = getTriggerProps(target, { onKeyDown: sortProps?.onKeyDown })
         return {
           onContextMenu(event) {
@@ -8740,7 +9170,7 @@ window.__ModuleLoader__.load({
           const ctx = props.ctx
           const changed = () => ctx.contextMenus.notify(textFor(ctx, 'quick.changed'))
           const member = quickMemberTarget(channel, target, row?.workspaceId, ctx.sidebarRight.mounted.getSnapshot())
-          if (!member || busyRef.current || row.error || settingsView || historyOpen || quoteTarget || searchSession || dialog || renameTarget
+          if (!member || mode !== target.mode || busyRef.current || row.error || settingsView || historyOpen || quoteTarget || searchSession || dialog || renameTarget
             || previewFile || filePickerOpen || workspaces.archivedSessionIds.includes(target.anchor)) return changed()
           if (!verified) {
             return runCommand(ctx, target.anchor, { op: 'check-member', channelId: target.channelId,
@@ -8751,6 +9181,7 @@ window.__ModuleLoader__.load({
           }
           if (action === 'chat') return ctx.uiWorkspace.openSession(member.sessionId)
           if (action === 'mention') {
+            if (!working) return speakerRef.current?.choose(member.id) || changed()
             if (!composer.current?.canInsert()) return changed()
             const next = quickMentionDraft(draftEntry.getSnapshot().text, members, member, broadcastSupported, allMembers)
             if (next.error) return ctx.contextMenus.notify(textFor(ctx, 'quick.' + next.error))
@@ -8770,7 +9201,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => props.ctx.contextMenus.register({
         id: `group-member:${navigationId}`, target: 'group-member', order: 0,
         resolve: target => target.owner !== navigationId ? [] : [
-          ['mention', 'quick.mention'], ['chat', 'quick.chat'], ['bio', 'quick.bio'],
+          ['mention', target.mode === 'work' ? 'quick.mention' : 'lounge.nominate'], ['chat', 'quick.chat'], ['bio', 'quick.bio'],
           ...(target.model ? [['model', 'quick.model']] : []), ['avatar', 'roster.edit'],
         ].map(([id, key]) => ({ id, label: textFor(props.ctx, key, { name: target.name }), separatorBefore: id === 'bio',
           run: () => quickAction.current?.(target, id, false) })),
@@ -8809,7 +9240,7 @@ window.__ModuleLoader__.load({
         })
       }
       const beginQuote = (sessionId, messageId) => {
-        if (busyRef.current || props.ctx.sidebarRight.mounted.getSnapshot() !== sessionId) return
+        if (busyRef.current || props.ctx.sidebarRight.mounted.getSnapshot() !== sessionId || lounge?.mode && lounge.mode !== 'work') return
         setError('')
         setQuoteTarget({ sessionId, messageId })
       }
@@ -9055,13 +9486,17 @@ window.__ModuleLoader__.load({
       }
       React.useEffect(() => {
         const item = appState.reminderTarget
-        if (!item || !channel || item.key !== readKey || props.surfaceSessionId !== item.sessionId) return
+        if (!working || !item || !channel || item.key !== readKey || props.surfaceSessionId !== item.sessionId) return
         appStore.update({ reminderTarget: null })
         if (item.sequence === appState.openSequence) goToReminder(item)
-      }, [appState.reminderTarget, readKey, props.surfaceSessionId])
+      }, [appState.reminderTarget, readKey, props.surfaceSessionId, working])
       const openReminder = item => {
         if (busyRef.current) return false
-        if (!item.memberSession && item.key === readKey) return goToReminder(item)
+        if (!item.memberSession && item.key === readKey) {
+          if (working) return goToReminder(item)
+          appStore.update({ reminderTarget: { ...item, sequence: appStore.snapshot.openSequence } })
+          return true
+        }
         return visitChannelReminder(props.ctx, channels.rows, item)
       }
 
@@ -9182,7 +9617,7 @@ window.__ModuleLoader__.load({
               }),
               h('div', { className: 'gc-header-actions' },
                 h('div', { className: 'gc-channel-routing' },
-                  h('label', { className: 'gc-header-field' }, '需求处理', h('select', {
+                  working && h('label', { className: 'gc-header-field' }, '需求处理', h('select', {
                     className: 'gc-select', value: channel.mode, disabled: busy, 'aria-label': '需求处理',
                     onChange: event => { void command({
                       op: 'settings', mode: event.target.value,
@@ -9199,7 +9634,7 @@ window.__ModuleLoader__.load({
                   }, member.name)))),
                 ),
                 h('div', { className: 'gc-channel-tools', role: 'group', 'aria-label': '频道工具' },
-                  h('button', { type: 'button', className: 'gc-button gc-search-trigger', 'aria-haspopup': 'dialog',
+                  working && h('button', { type: 'button', className: 'gc-button gc-search-trigger', 'aria-haspopup': 'dialog',
                     title: textFor(props.ctx, 'search.title'), 'aria-label': textFor(props.ctx, 'search.title'),
                     onClick: () => setSearchSession(channel.sessionId),
                   }, h('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
@@ -9213,6 +9648,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
             ),
+            lounge && h(LoungeModes, { ctx: props.ctx, channel, mode, busy, change: changeMode }),
             h(MemberVacancies, { ctx: props.ctx, channel, run: command, busy, open: openReplacement }),
             h(TaskReminders, { ctx: props.ctx, rows: channels.rows, statuses: reminderStatuses,
               archived: workspaces.archivedSessionIds, busy, onOpen: openReminder }),
@@ -9220,7 +9656,7 @@ window.__ModuleLoader__.load({
             row.error ? h('p', { className: 'gc-error' }, row.error) : null,
             appState.removalFeedback ? h('p', { className: 'gc-jump-feedback', role: 'status' }, appState.removalFeedback) : null,
             jumpFeedback ? h('p', { className: 'gc-jump-feedback', role: 'status' }, jumpFeedback) : null,
-            focus ? h('div', { className: 'gc-focus-tabs', role: 'group', 'aria-label': textFor(props.ctx, 'focus.label') },
+            working && focus ? h('div', { className: 'gc-focus-tabs', role: 'group', 'aria-label': textFor(props.ctx, 'focus.label') },
               h('button', { type: 'button', className: 'gc-button', 'aria-pressed': !focusTasks,
                 onClick: () => setTaskFocusChannelId(null),
               }, textFor(props.ctx, 'focus.messages')),
@@ -9228,7 +9664,12 @@ window.__ModuleLoader__.load({
                 onClick: () => setTaskFocusChannelId(channel.id),
               }, textFor(props.ctx, 'focus.tasks'), ' ', h('span', { className: 'gc-badge' }, taskTree.activeRoots.length)),
             ) : null,
-            h('div', { className: 'gc-workspace' },
+            !working && h(LoungePanel, { key: readKey + mode, ctx: props.ctx, channel, mode, input: lounge[mode],
+              archived: workspaces.archivedSessionIds, busy, error, clearError: () => setError(''), run: loungeCommand,
+              speakerRef, avatarIndexes, onOpen: sidebar.available && sidebar.browser ? url => openSidebar('browser', url) : null,
+              viewTask: async id => { if (await changeMode('work')) returnToSource(channel.id, id) },
+            }),
+            h('div', { className: 'gc-workspace', hidden: !working },
               visibleTaskPosition !== 'composer' ? taskArea : null,
               h('div', { className: 'gc-message-area', hidden: focusTasks, 'data-background': background.url ? '' : undefined },
                 background.url ? h('img', {

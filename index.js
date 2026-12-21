@@ -7,6 +7,7 @@ import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import { buildForkSeed } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import { Lounge, recoverLounges } from './lounge.js'
 import {
   ChannelStore, activeMembers, advanceTaskTrees, authorOf, channelUploads, continuousRulesVersion, fileReferences, inferResultFile, instructions, makeChannel, matchesChannelDraft,
   human, message, mode, newMemberDraft, newSessionId, originalRequest, post, registerTreePlan, resultFileReferences, rosterName, sameFiles,
@@ -1271,6 +1272,7 @@ export class GroupModeService extends Service {
   constructor(ctx) {
     super(ctx, 'groupMode')
     this.store = new ChannelStore()
+    this.lounge = new Lounge(this)
     this.turns = new Map()
     this.notices = new Map()
     this.running = new Map()
@@ -1468,6 +1470,7 @@ export class GroupModeService extends Service {
     }, { global: true })
     ctx.effect(() => async () => {
       this.closed = true
+      this.lounge.close()
       if (this.usageTimer) clearInterval(this.usageTimer)
       this.usageTimer = null
       this.identities.clear()
@@ -2408,6 +2411,7 @@ export class GroupModeService extends Service {
   }
 
   releaseChannelRoutes(cwd, id, anchorId) {
+    this.lounge.cancel(anchorId)
     this.readyChannels.delete(anchorId)
     for (const [key, ref] of this.notices) if (ref.anchorId === anchorId) this.notices.delete(key)
     for (const [key, fork] of this.pendingForks) if (fork.cwd === cwd && fork.channelId === id) this.pendingForks.delete(key)
@@ -2653,6 +2657,7 @@ export class GroupModeService extends Service {
       }
       return target.sessionId
     }
+    if (args.op === 'lounge') return this.lounge.command(cwd, id, agent, args, guard)
     if (args.op === 'batch-options') return this.batchOptions(cwd, id, agent, args, signal, guard)
     if (args.op === 'put-member') return this.putMember(cwd, id, agent, args, signal, guard)
     if (args.op === 'member-link') return this.linkMember(cwd, id, agent, args, guard)
@@ -3305,7 +3310,10 @@ export class GroupModeService extends Service {
         if (await this.anchorDeleted(stored.sessionId)) continue
         await this.reconcileDeletedMembers(cwd, id, stored.sessionId, undefined, stored)
         await this.provision(cwd, id, true)
-        const state = await this.store.update(cwd, id, advanceTaskTrees)
+        const state = await this.store.update(cwd, id, channel => {
+          const interrupted = !this.lounge.live.has(channel.sessionId) && recoverLounges(channel)
+          return advanceTaskTrees(channel) || interrupted
+        })
         if (state.pendingChannelTitle) await this.syncChannelTitle(cwd, id, await this.resolve(state.sessionId)).catch(report)
         for (const member of state.members) {
           if (member.titlePending && !member.removedAt) await this.syncMemberTitle(cwd, id, member.id)

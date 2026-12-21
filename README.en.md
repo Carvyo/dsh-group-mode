@@ -4,7 +4,7 @@
 
 Bring several DeepSeek Harness (DSH) sessions into one channel. Give the lead a goal to break down, or assign a task directly to a member. Members work in their own sessions. The channel keeps the request, discussion, handoffs and results together.
 
-**Current source: `0.3.7-rc.14` · Requires DSH `0.3.0-rc.4`** · [Changelog (Chinese)](./CHANGELOG.md) · [MIT](./LICENSE)
+**Current source: `0.3.7-rc.15` · Requires DSH `0.3.0-rc.4`** · [Changelog (Chinese)](./CHANGELOG.md) · [MIT](./LICENSE)
 
 **Keep talking while work is in progress.** Ask the lead for a private status update or discuss an open task in the channel. Once you decide what to change, update the original task. Its history shows when the change was saved, received and confirmed.
 
@@ -16,7 +16,7 @@ Check your **DSH version** first. The plugin and DSH use different version numbe
 
 | DSH host | Group Mode | Where to get it |
 | --- | --- | --- |
-| `0.3.0-rc.4` | `0.3.7-rc.14` candidate | Pack this repository as described below. |
+| `0.3.0-rc.4` | `0.3.7-rc.15` candidate | Pack this repository as described below. |
 | `0.3.0-rc.2` | `0.3.7-rc.3` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/118b25c491ca6e5b9f5bf81914cdaa46b694c50b). |
 | `0.3.0-rc.1` | `0.3.7-rc.2` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/48736b8fa70e2eaa34ec2f0616c2caf7229eb280). |
 | `0.2.2-rc.5` | `0.3.5` | [Previous package](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.5/dsh-group-mode-0.3.5.tgz) · [Previous instructions](https://github.com/Carvyo/dsh-group-mode/blob/v0.3.5/README.en.md) |
@@ -27,10 +27,18 @@ Check your **DSH version** first. The plugin and DSH use different version numbe
    npm pack --ignore-scripts
    ```
 
-2. Wait for active tasks, chats and background jobs to finish. In **Plugins → Add plugin → Install third-party plugin**, enter the absolute local path to `dsh-group-mode-0.3.7-rc.14.tgz`. Upgrade `dsh-group-mode` in place. Do not install it alongside the differently named `@local/dsh-group-mode`.
+2. Wait for active tasks, chats and background jobs to finish. In **Plugins → Add plugin → Install third-party plugin**, enter the absolute local path to `dsh-group-mode-0.3.7-rc.15.tgz`. Upgrade `dsh-group-mode` in place. Do not install it alongside the differently named `@local/dsh-group-mode`.
 3. Fully quit and restart DSH once. For a Web deployment, restart the host process. Reloading the page alone does not update running agents. Reopen your existing channel; there is no need to recreate members or history.
 
 If using [npm](https://www.npmjs.com/package/dsh-group-mode), check that the version you need is listed and matches your host. The default npm version can differ from this Git candidate. For the Web CLI, use `dsh plugin --profile web add <package@version-or-local-tarball-path>`.
+
+## Work, Seminar and Chat
+
+Current-rule channels open in **Work**, with the existing task queue and permissions. **Seminar** reserves the last turn for a lead summary; a one-call seminar is a summary only. **Chat** lets members respond or pass. Choose a speaker, interject, pause, resume or end. Switching modes pauses the active discussion; switching channels or closing the page may leave it running. Existing work is independent. Restarting the host never resumes paid conversation automatically.
+
+Each round allows 1–10 model calls (default 5), including passes, interruptions, errors and summaries. Each answer is capped at 768 output tokens, or 1,024 for a summary. Reported usage may be partial. Each mode keeps its last 200 messages in the channel workspace record. A speaker’s model receives roster names, its introduction and up to 16 recent same-mode entries (8,000 characters of conversation). A fresh topic excludes earlier context without erasing it. These calls have no tools, files, private chats or work transcript.
+
+Pause or finish before choosing **Make task**. Review the exact text: confirming creates one normal work task for the current lead, regardless of mentions or broadcast settings. Work tasks can use tools under ordinary permissions.
 
 ## Create a group
 

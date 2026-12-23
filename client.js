@@ -5980,7 +5980,9 @@ window.__ModuleLoader__.load({
     // a source record, serialize a caught error or derive a key from user data.
     function diagnosticSnapshot({ channel, sessions, workspace, archivedIds, activities, missing, listFailure, readWarning, archived }, now) {
       const report = {
-        format: 'dsh-group-diagnostics/1', plugin: '0.3.7-rc.15', targetDSH: '0.3.0-rc.4',
+        // targetDSH is the exact host version this build was verified against,
+        // while engines.dsh may accept a wider range.
+        format: 'dsh-group-diagnostics/1', plugin: '0.3.7-rc.16', targetDSH: '0.4.0-alpha.1',
         record: channel ? readWarning ? 'cached' : 'available' : listFailure ? 'list' : missing ? 'missing' : 'unreadable',
         workspace: listFailure ? 'unknown' : workspace ? 'mapped' : 'unmapped',
         entry: listFailure ? 'unknown' : archived ? 'archived' : 'active',

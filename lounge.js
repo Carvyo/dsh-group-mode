@@ -172,7 +172,7 @@ export class Lounge {
     const svc = this.service, anchor = channel.sessionId
     if (svc.closed || !svc.readyChannels.has(anchor) || svc.workspaceRegistry.archivedSessionIds.includes(anchor)) return []
     const workspace = svc.workspaceFor(anchor)
-    if (workspace.path !== cwd) return []
+    if (svc.directoryOf(workspace) !== cwd) return []
     const members = activeMembers(channel).filter(m => m.ready && !m.sessionDeletedAt && workspace.sessionIds.includes(m.sessionId)
       && !svc.workspaceRegistry.archivedSessionIds.includes(m.sessionId) && svc.liveMemberRoute(m.sessionId, channel.id, m.id))
     const lead = members.find(m => m.id === channel.leaderId)

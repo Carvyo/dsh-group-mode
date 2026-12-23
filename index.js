@@ -1264,7 +1264,7 @@ function transferContinuousTask(channel, row, owner, reason) {
 
 export class GroupModeService extends Service {
   static inject = [
-    'agents', 'agentDefaultModel', 'sessions', 'sessionQuery', 'sessionProjections', 'sessionPersistence', 'commands', 'tools', 'tokenMeter',
+    'agents', 'agentDefaultModel', 'sessions', 'sessionQuery', 'sessionProjections', 'sessionPersistence', 'sessionData', 'commands', 'tools', 'tokenMeter',
     'sessionController', 'agentPresets', 'workspaceRegistry', 'llm', 'workingDirectory', 'permissionPresets',
     'shell', 'approval', 'sandboxPolicy', 'attachments', 'systemPrompt',
   ]
@@ -1297,6 +1297,7 @@ export class GroupModeService extends Service {
     this.agentPresets = ctx.agentPresets
     this.sessionQuery = ctx.sessionQuery
     this.persistence = ctx.sessionPersistence
+    this.sessionData = ctx.sessionData
     this.workingDirectory = ctx.workingDirectory
     this.workspaceRegistry = ctx.workspaceRegistry
     this.llm = ctx.llm
@@ -1502,7 +1503,7 @@ export class GroupModeService extends Service {
       return definition.name
     })
     ctx.effect(() => ctx.tools.include(this.channelTools), 'channel tools')
-    for (const workspace of ctx.workspaceRegistry.list()) await this.recover(workspace.path).catch(report)
+    for (const workspace of ctx.workspaceRegistry.list()) await this.recover(this.directoryOf(workspace)).catch(report)
     for (const agent of ctx.agents.list()) if (this.routes.has(agent.id)) await this.adopt(agent).catch(report)
   }
 
@@ -1519,7 +1520,7 @@ export class GroupModeService extends Service {
       // Creation announces the agent before attaching its workspace. Provision
       // calls adopt again after the attachment is durable.
       if (!workspace.sessionIds.includes(agent.id)) return
-      if (workspace.path !== route.cwd || this.workspaceFor(agent.id).id !== workspace.id) throw new Error('成员会话未绑定到频道工作区')
+      if (this.directoryOf(workspace) !== route.cwd || this.workspaceFor(agent.id).id !== workspace.id) throw new Error('成员会话未绑定到频道工作区')
       const identity = { agent, channelId: channel.id, channelName: channel.name, memberId: member.id, name: member.name,
         text: () => `你是「${identity.channelName}」频道里的「${identity.name}」。在单聊中直接回复用户。收到频道通知时，逐项用通知里的 task_id 调用 channel_read。交付、提问和派工都要传该任务的 task_id。一轮有多个通知时请分别处理。执行中收到私聊时，除非用户要求停止或改派，仍要完成原任务并用原 task_id 交付。私聊正文、私人附件和普通回复留在单聊，不要转发到频道。${channel.rulesVersion === continuousRulesVersion ? '\n仅在收到双人讨论任务时使用本讨论的交办与双方发言。逐棒用 channel_result 提交，A 在第五棒向组长交付总结。组长汇报结论时不要公开讨论逐字记录。' : ''}`,
       }
@@ -1539,6 +1540,13 @@ export class GroupModeService extends Service {
     const matches = this.workspaceRegistry.list().filter(workspace => workspace.sessionIds.includes(sessionId))
     if (matches.length !== 1) throw new Error(`会话 ${sessionId} 的工作区归属无法确认`)
     return matches[0]
+  }
+
+  // DSH 0.4 workspace records own an environment instead of naming a directory.
+  directoryOf(workspace) {
+    const directory = this.workspaceRegistry.environments?.mainDirectory(workspace.defaultEnvironmentId)
+    if (!directory) throw new Error(`工作区 ${workspace.id} 的目录不可用`)
+    return directory
   }
 
   assertSession(agent, sessionId, cwd, preset) {
@@ -1592,7 +1600,7 @@ export class GroupModeService extends Service {
     if (!absent.size || await this.anchorDeleted(anchorId)) return initial
     const retired = []
     const check = async () => {
-      if (this.closed || this.workspaceFor(anchorId).path !== cwd) throw new Error('频道已关闭或工作区已变更。')
+      if (this.closed || this.directoryOf(this.workspaceFor(anchorId)) !== cwd) throw new Error('频道已关闭或工作区已变更。')
       for (const m of retired) if (!await this.anchorDeleted(m.sessionId)) throw new Error('成员会话已恢复，未移除成员。')
     }
     const state = await this.store.update(cwd, id, async channel => {
@@ -1732,7 +1740,7 @@ export class GroupModeService extends Service {
     const archived = this.workspaceRegistry.archivedSessionIds
     const owners = this.workspaceRegistry.list().filter(workspace => workspace.sessionIds.includes(sessionId))
     return !archived.includes(sessionId) && !archived.includes(route.anchorId)
-      && owners.length === 1 && owners[0].path === route.cwd && owners[0].sessionIds.includes(route.anchorId)
+      && owners.length === 1 && this.directoryOf(owners[0]) === route.cwd && owners[0].sessionIds.includes(route.anchorId)
   }
 
   async flush(session) {
@@ -1801,7 +1809,7 @@ export class GroupModeService extends Service {
   async forkChannelHistory(sid, workspace, confirmedMissing) {
     const route = this.routes.get(sid)
     if (!route) return
-    if (route.cwd !== workspace.path) throw new Error('来源工作区已改变，请重新选择来源会话。')
+    if (route.cwd !== this.directoryOf(workspace)) throw new Error('来源工作区已改变，请重新选择来源会话。')
     if (await this.releaseDeletedAnchor(route)) return
     const { cwd, channelId } = route
     let channel
@@ -1843,7 +1851,7 @@ export class GroupModeService extends Service {
       || inbox?.['next-turn']?.length || inbox?.['next-step']?.length)) return null
 
     const selection = values?.modelSelection?.next ?? agent?.model.current() ?? this.ctx.agentDefaultModel.currentSelection()
-    const sourceTitle = values?.title || basename(sourceWorkspace.path) || header.id
+    const sourceTitle = values?.title || basename(this.directoryOf(sourceWorkspace)) || header.id
     const sourcePreset = values?.agentPreset ?? header.agentPreset
     const preset = sourcePreset === 'group-channel' ? 'group-member' : sourcePreset ?? this.agentPresets.defaultId
     assertMemberPresetUsable(preset)
@@ -1906,7 +1914,7 @@ export class GroupModeService extends Service {
       if (removedCount) appendSeed('agent/inbox/spliced', { target, start: 0, removedCount, inserted: [], outcome: 'canceled' })
     }
     // The target workspace, not a root/remote host inherited from the source.
-    appendSeed('workspace-root/change', { cwd: workspace.path })
+    appendSeed('workspace-root/change', { cwd: this.directoryOf(workspace) })
     appendSeed('agent-preset/selected', { agentPreset: cut.preset })
     if (cut.selection?.provider && cut.selection.model) appendSeed('model/selection', cut.selection)
     const channelHistory = cut.channelHistory && events.some(event => event.type === 'system/message')
@@ -1916,10 +1924,16 @@ export class GroupModeService extends Service {
         appendSeed('user/message', forkHistoryMessage(channelHistory, entry), 'append')
       }
     }
-    return (await this.agents.create({
-      sessionId: fork.sessionId,
+    // DSH 0.4 starts only empty Sessions through create(). Build the seeded
+    // data first and hand it to createFromData, which owns the writer from
+    // entry, including a failed startup.
+    const data = await this.sessionData.create(fork.sessionId, {
+      cwd: this.directoryOf(workspace), isSeeded: true, parentSession: fork.sourceSessionId, agentPreset: cut.preset,
+    }, {
       seed, inheritedEventCount: cut.eventCount,
-      meta: { cwd: workspace.path, isSeeded: true, parentSession: fork.sourceSessionId, agentPreset: cut.preset },
+      parentSource: { sessionId: fork.sourceSessionId, endSeq: cut.eventCount },
+    })
+    return (await this.agents.createFromData(data, {
       agentOptions: cut.selection,
       setup: async agentCtx => {
         installModelSelection(agentCtx)
@@ -1932,7 +1946,7 @@ export class GroupModeService extends Service {
     let state = await this.store.read(cwd, id)
     const workspace = this.workspaceFor(state.sessionId)
     const guard = () => {
-      if (this.closed || relative(cwd, workspace.path) !== '' || this.workspaceFor(state.sessionId).id !== workspace.id) {
+      if (this.closed || relative(cwd, this.directoryOf(workspace)) !== '' || this.workspaceFor(state.sessionId).id !== workspace.id) {
         throw new Error('频道工作区已改变')
       }
     }
@@ -1979,7 +1993,7 @@ export class GroupModeService extends Service {
     this.assertSession(agent, fork.sessionId, cwd, fork.cut.preset)
     if (!agent.session.header.isSeeded || agent.session.header.parentSession !== fork.sourceSessionId
       || agent.session.inheritedEventCount !== fork.cut.eventCount) throw new Error('成员副本的来源或分叉位置不匹配')
-    if (this.workingDirectory.get(agent.session) !== workspace.path || agent.inbox.hasPending) throw new Error('成员副本的工作目录或收件箱尚未就绪')
+    if (this.workingDirectory.get(agent.session) !== this.directoryOf(workspace) || agent.inbox.hasPending) throw new Error('成员副本的工作目录或收件箱尚未就绪')
     const previousTitle = this.sessionTitle?.get(agent.session)
     if (this.sessionTitle && !previousTitle) this.sessionTitle.rename(agent.session, fork.cut.sourceTitle)
     await this.reserveSession(agent)
@@ -2620,7 +2634,7 @@ export class GroupModeService extends Service {
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('频道操作格式无效')
     if (attachments.length && args.op !== 'post') throw new Error('只有发送频道消息时可以附加文件')
     const workspace = this.workspaceFor(agent.id)
-    const cwd = workspace.path
+    const cwd = this.directoryOf(workspace)
     const guard = () => {
       signal?.throwIfAborted()
       if (this.closed || this.workspaceFor(agent.id).id !== workspace.id) throw new Error('频道工作区已改变')
@@ -3062,7 +3076,7 @@ export class GroupModeService extends Service {
     return this.once(`setup:${cwd}:${id}`, async () => {
       const state = await this.store.read(cwd, id)
       const workspace = this.workspaceFor(state.sessionId)
-      if (workspace.path !== cwd) throw new Error('频道锚点与工作区不匹配')
+      if (this.directoryOf(workspace) !== cwd) throw new Error('频道锚点与工作区不匹配')
       const anchor = await this.resolve(state.sessionId)
       this.assertSession(anchor, state.sessionId, cwd, 'group-channel')
       // Cold recovery restores leases; normal channel refreshes must not revive a
@@ -4469,7 +4483,7 @@ export class GroupModeService extends Service {
       if (!this.leaderTurn(agent, route, entry) || this.routes.get(agent.id) !== route
         || exec.turn !== undefined && exec.turn !== entry.turn || !entry.calls.has(root)
         || exec.parent === undefined && entry.calls.get(root) !== name
-        || this.workspaceFor(agent.id).id !== this.workspaceFor(route.anchorId).id || this.workspaceFor(agent.id).path !== route.cwd) {
+        || this.workspaceFor(agent.id).id !== this.workspaceFor(route.anchorId).id || this.directoryOf(this.workspaceFor(agent.id)) !== route.cwd) {
         throw new Error('当前会话没有本频道组长调度权')
       }
       if (leader) this.assertSession(agent, leader.sessionId, route.cwd, leader.preset ?? 'group-member')
@@ -4554,7 +4568,7 @@ export class GroupModeService extends Service {
       this.assertSession(exec.agent, ref.sessionId, ref.cwd, ref.preset)
       const route = this.routes.get(exec.agent.id), workspace = this.workspaceFor(exec.agent.id)
       if (route?.cwd !== ref.cwd || !this.liveMemberRoute(exec.agent.id, ref.channelId, ref.memberId)
-        || workspace.path !== ref.cwd || this.workspaceFor(ref.anchorId).id !== workspace.id) throw new Error('频道成员归属已改变')
+        || this.directoryOf(workspace) !== ref.cwd || this.workspaceFor(ref.anchorId).id !== workspace.id) throw new Error('频道成员归属已改变')
     }
     guard()
     let result = '已记录到频道'

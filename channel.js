@@ -613,8 +613,9 @@ export function advanceTaskTrees(channel) {
   ]))
 }
 
-function hasLiveChildren(channel, row) {
-  const pending = channel.tasks.filter(child => child.parentId === row.id)
+export function hasLiveChildren(channel, row, children) {
+  const direct = id => children ? children.get(id) ?? [] : channel.tasks.filter(child => child.parentId === id)
+  const pending = [...direct(row.id)]
   const visited = new Set()
   while (pending.length) {
     const child = pending.pop()
@@ -622,9 +623,181 @@ function hasLiveChildren(channel, row) {
     visited.add(child.id)
     if (child.status === 'done' || child.status === 'cancelled') continue
     if (child.status !== 'delegated') return true
-    pending.push(...channel.tasks.filter(candidate => candidate.parentId === child.id))
+    pending.push(...direct(child.id))
   }
   return false
+}
+
+export function ancestorProblem(channel, row, byId) {
+  const seen = new Set()
+  while (row.parentId) {
+    if (seen.has(row.parentId)) return '任务层级异常，无法继续'
+    seen.add(row.parentId)
+    const child = row
+    row = byId ? byId.get(child.parentId) : channel.tasks.find(task => task.id === child.parentId)
+    if (!row) return '找不到上级任务'
+    if (row.status === 'cancelled') return '请先恢复已取消的上级任务'
+    // In v2, channel_assign closes the sender as delegated while its child
+    // still owns the work. In v3, delegated means a superseded branch.
+    if (channel.rulesVersion === 2 && row.status === 'delegated' && row.requestId && row.requestId === child.requestId
+      && row.childTaskId === child.id && row.assignmentId && row.assignmentId === child.sourceId) continue
+    if (['done', 'completed', 'delegated'].includes(row.status)) return '上级任务已结案或移交，请另建任务'
+  }
+}
+
+export function replyOrganizer(channel, row) {
+  const plan = channel.replyPlans?.[row.requestId]
+  // Older versions only recorded parentTaskId when the first speaker started.
+  if (!plan) return false
+  if (plan.parentTaskId) return plan.parentTaskId === row.id
+  if (row.parentId || row.sourceId !== row.requestId) return false
+  const roots = channel.tasks.filter(t => !t.parentId && t.sourceId === row.requestId)
+  return roots.length === 1 || row.memberId === channel.leaderId
+}
+
+export const latestChange = row => row.revisions?.findLast(item => ['replace','append'].includes(item.action))
+
+// A published reply and a closed organizing task are independently durable.
+// Never treat an absent result version as v1 for an edited request. Older
+// records can still prove that the confirmed change preceded the discussion.
+export function publishedReplyStatus(channel, row) {
+  const plan = channel.replyPlans?.[row.requestId]
+  if (!plan?.resultId || !replyOrganizer(channel, row)) return
+  const reply = channel.tasks.find(t => t.id === plan.taskId)
+  const discussion = channel.discussions.find(d => d.id === plan.discussionId)
+  const result = channel.messages.find(m => m.id === plan.resultId)
+  if (!reply || !discussion || !result || reply.status !== 'done' || reply.parentId !== row.id
+    || reply.memberId !== plan.memberId || reply.requestId !== row.requestId || reply.resultId !== result.id
+    || reply.replyDiscussionId !== discussion.id || discussion.taskId !== row.id || discussion.status !== 'completed'
+    || discussion.replyMemberId !== plan.memberId || discussion.replyTaskId !== reply.id || discussion.replyResultId !== result.id
+    || result.kind !== 'result' || result.taskId !== reply.id || result.replyTo !== row.requestId
+    || result.author?.kind !== 'member' || result.author.id !== plan.memberId) return 'invalid'
+  const change = latestChange(row)
+  if (!change) return (plan.resultRequirementVersion ?? 1) === 1 ? 'verified' : 'review'
+  if (plan.resultRequirementVersion != null) {
+    if (plan.resultRequirementVersion !== change.version) return 'review'
+    const revision = latestChange(reply)
+    // In rc.17 an independent edit could have acknowledged a partial preview.
+    return reply.parentRequirementVersion === change.version && revision?.confirmedParentVersion === change.version
+      && revision.receivedParentVersion === change.version && revision.confirmedAt && change.confirmedAt ? 'verified' : 'review'
+  }
+  const receipt = row.receipts?.find(r => r.receiptId === change.confirmedReceipt)
+  const kickoff = receipt?.actions?.find(a => a.tool === 'channel_discuss' && a.discussionId === discussion.id
+    && a.replyMemberId === plan.memberId)
+  return change.confirmedReceipt && receipt?.readVersion >= change.version && kickoff
+    && [change.at, change.confirmedAt, kickoff.at, reply.at, result.at].every(Number.isSafeInteger)
+    && change.at <= change.confirmedAt && change.confirmedAt <= kickoff.at && kickoff.at <= reply.at
+    && reply.at <= result.at && reply.goal === row.instruction ? 'verified' : 'review'
+}
+
+export function transferProblem(channel, row, byId) {
+  if (!['queued', 'delivering', 'paused', 'waiting'].includes(row.status)
+    || row.status === 'waiting' && !(row.pendingQuestionId ?? row.questionId)) return '当前任务状态不能移交'
+  if (row.treeRootId) return '任务树保留规划确认的负责人，请局部重试'
+  if (row.discussionId) return '双人讨论棒次不能单独移交'
+  if (row.replyDiscussionId) return '指定回复任务只能由用户指定的成员完成'
+  if (replyOrganizer(channel, row)) return '指定回复流程的组织任务不能移交'
+  return ancestorProblem(channel, row, byId)
+}
+
+export function restoreProblem(channel, row, byId, children) {
+  if (row?.status !== 'cancelled' || row.cancellation?.by?.kind !== 'user'
+    || row.cancellation.resumedAt) return '只有已由用户取消的任务可以显式恢复'
+  const ancestor = ancestorProblem(channel, row, byId)
+  if (ancestor) return ancestor
+  const members = activeMembers(channel)
+  if (!members.some(item => item.id === row.memberId)) return '原执行成员已移除，不能恢复原任务'
+  const plan = channel.replyPlans?.[row.requestId]
+  if (replyOrganizer(channel, row)) {
+    if (plan.resultId) return '指定回复已公开交付，不能再次恢复'
+    if (!plan.discussionId && row.memberId !== channel.leaderId) return '请先将原组织人设为组长，再恢复指定回复任务'
+    if (!members.some(item => item.id === plan.memberId)) return '指定回复成员已离开，请重新安排任务'
+    const discussion = plan.discussionId && channel.discussions.find(item => item.id === plan.discussionId)
+    const stepId = plan.taskId ?? (discussion?.status === 'cancelled' && discussion.turns.at(-1)?.taskId)
+    if (stepId) {
+      const step = byId ? byId.get(stepId) : channel.tasks.find(item => item.id === stepId)
+      if (!step || step.parentId !== row.id || step.status !== 'cancelled'
+        || step.cancellation?.by?.kind !== 'user' || step.cancellation.resumedAt) {
+        return '指定回复步骤已无法继续，请另建任务'
+      }
+    }
+    if (discussion?.status === 'cancelled' && discussion.participants.some(person => !members.some(m => m.id === person.id))) {
+      return '讨论成员已离开，请重新安排讨论'
+    }
+  }
+  if (row.replyDiscussionId && (plan?.taskId !== row.id || plan.memberId !== row.memberId
+    || plan.parentTaskId !== row.parentId || plan.discussionId !== row.replyDiscussionId || plan.resultId
+    || !channel.discussions.some(item => item.id === row.replyDiscussionId && item.status === 'completed'))) {
+    return '指定回复任务已变更或结束，请重新安排任务'
+  }
+  if (hasLiveChildren(channel, row, children)) return '仍有子任务执行中，无法恢复已取消的父任务'
+  if (row.discussionId) return discussionRestoreProblem(channel, row)
+}
+
+export function discussionRestoreProblem(channel, row) {
+  const discussion = channel.discussions.find(item => item.id === row.discussionId)
+  const turn = discussion?.turns.at(-1)
+  const plan = channel.replyPlans?.[row.requestId]
+  if (discussion?.status !== 'cancelled' || discussion.taskId !== row.parentId
+    || turn?.status !== 'cancelled' || turn.taskId !== row.id || turn.memberId !== row.memberId || turn.number !== row.discussionTurn
+    || discussion.replyMemberId && (plan?.discussionId !== discussion.id || plan.taskId || plan.resultId)
+    || channel.discussions.some(item => item.taskId === row.parentId && item.status === 'running')) {
+    return '讨论进度已变化，不能单独恢复旧棒次'
+  }
+  const members = activeMembers(channel)
+  if ([...discussion.participants.map(person => person.id), discussion.replyMemberId]
+    .some(id => id && !members.some(member => member.id === id))) return '讨论成员已离开，请重新安排讨论'
+}
+
+// Changing the lead after kickoff does not transfer the organization task.
+// Keep its original owner until delivery, even if that person is no longer
+// the lead. Speakers are only needed until the last turn has been saved.
+export function requiredReplyRoles(channel) {
+  const required = new Set()
+  let keepLeader = false
+  if (channel.replyPlans) {
+    const discussions = new Map((channel.discussions ?? []).map(item => [item.id, item]))
+    for (const row of channel.tasks) {
+      if (['done', 'completed', 'delegated', 'cancelled'].includes(row.status) || !replyOrganizer(channel, row)) continue
+      const plan = channel.replyPlans[row.requestId]
+      if (plan.resultId) continue
+      required.add(row.memberId)
+      required.add(plan.memberId)
+      if (!plan.discussionId && row.memberId === channel.leaderId) keepLeader = true
+      const discussion = discussions.get(plan.discussionId)
+      if (discussion && discussion.status !== 'completed') {
+        for (const participant of discussion.participants) required.add(participant.id)
+      }
+    }
+  }
+  return { requiredMembers: [...required], keepLeader }
+}
+
+// The web client reads the channel file directly. Publish the same allowances
+// it will be checked against in the serialized command, never trust the snapshot on write.
+export function refreshTaskActions(channel) {
+  if (channel.rulesVersion !== continuousRulesVersion) return false
+  const byId = new Map(channel.tasks.map(row => [row.id, row]))
+  const children = new Map()
+  for (const row of channel.tasks) {
+    if (!row.parentId) continue
+    if (!children.has(row.parentId)) children.set(row.parentId, [])
+    children.get(row.parentId).push(row)
+  }
+  const transfer = [], restore = [], published = {}
+  for (const row of channel.tasks) {
+    if (row.status === 'paused' && channel.replyPlans?.[row.requestId]?.resultId && !hasLiveChildren(channel, row, children)) {
+      const state = publishedReplyStatus(channel, row)
+      if (state) published[row.id] = state
+    }
+    if (!transferProblem(channel, row, byId)) transfer.push(row.id)
+    if (!restoreProblem(channel, row, byId, children)) restore.push(row.id)
+  }
+  const actions = { transfer, restore, ...requiredReplyRoles(channel) }
+  if (Object.keys(published).length) actions.published = published
+  if (JSON.stringify(channel.taskActions) === JSON.stringify(actions)) return false
+  channel.taskActions = actions
+  return true
 }
 
 // Accept an id, never a client-supplied excerpt. Mirror the public timeline's
@@ -695,6 +868,7 @@ export function post(channel, args) {
     }
     const waiting = channel.tasks.find(t => t.id === args.answerTo && t.status === 'waiting')
     if (!waiting) throw new Error('这个问题已答复或已取消')
+    if (channel.rulesVersion === continuousRulesVersion && ancestorProblem(channel, waiting)) throw new Error('上级任务已结束，无法继续答复')
     const questionId = waiting.pendingQuestionId ?? waiting.questionId
     if (args.questionId !== undefined && args.questionId !== questionId) throw new Error('这个问题已更新，请刷新后再答复')
     const row = message(channel, human, body, 'answer', questionId, args.id, files)
@@ -783,7 +957,9 @@ export function post(channel, args) {
   }
   const tasks = owners.map(owner => task(channel, owner, row))
   if (replyMemberId && owners.some(owner => owner.id === channel.leaderId)) {
-    (channel.replyPlans ??= {})[row.id] = { memberId: replyMemberId }
+    const organizer = tasks.find(task => task.memberId === channel.leaderId)
+    channel.replyPlans ??= {}
+    channel.replyPlans[row.id] = { memberId: replyMemberId, parentTaskId: organizer.id }
   }
   return { duplicate: false, message: row, tasks }
 }
@@ -1070,6 +1246,7 @@ export class ChannelStore {
         if (changed === false && !state[needsWrite]) return state
         advanceTaskTrees(state)
       }
+      refreshTaskActions(state)
       if (state[needsWrite]) delete state[needsWrite]
       await this.publish(file, JSON.stringify(state, null, 2), beforePublish)
       return state

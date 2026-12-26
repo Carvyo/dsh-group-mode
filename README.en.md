@@ -4,11 +4,11 @@
 
 Bring several DeepSeek Harness (DSH) sessions into one channel. Give the lead a goal to break down, or assign a task directly to a member. Members work in their own sessions. The channel keeps the request, discussion, handoffs and results together.
 
-**Current source: `0.3.7-rc.16` · Works with DSH `0.4.0-alpha.1` (`^0.4.0-alpha.1`)** · [Changelog (Chinese)](./CHANGELOG.md) · [MIT](./LICENSE)
+**Current source: `0.3.7-rc.22` · Works with DSH `0.4.0-alpha.1` (`^0.4.0-alpha.1`)** · [Changelog (Chinese)](./CHANGELOG.md) · [Code license and artwork credits](#license)
 
 **Keep talking while work is in progress.** Ask the lead for a private status update or discuss an open task in the channel. Once you decide what to change, update the original task. Its history shows when the change was saved, received and confirmed.
 
-![The lead answers a question while waiting for a subtask. The task card shows the original request and the member's confirmation of version 2.](./docs/preview.png)
+![A test channel in Daylight showing messages, subtask progress and recent results in DSH.](./docs/preview.png)
 
 ## Installation and upgrades
 
@@ -16,22 +16,34 @@ Check your **DSH version** first. The plugin and DSH use different version numbe
 
 | DSH host | Group Mode | Where to get it |
 | --- | --- | --- |
-| `0.4.0-alpha.1` | `0.3.7-rc.16` candidate | Pack this repository as described below. |
+| `0.4.0-alpha.1` | `0.3.7-rc.22` candidate | [Download the rc.22 package](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.7-rc.22/dsh-group-mode-0.3.7-rc.22.tgz) or pack the source as described below. |
 | `0.3.0-rc.4` | `0.3.7-rc.15` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/3c16ccbe3bea9a166911b640e006e65a182f4b94). |
 | `0.3.0-rc.2` | `0.3.7-rc.3` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/118b25c491ca6e5b9f5bf81914cdaa46b694c50b). |
 | `0.3.0-rc.1` | `0.3.7-rc.2` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/48736b8fa70e2eaa34ec2f0616c2caf7229eb280). |
 | `0.2.2-rc.5` | `0.3.5` | [Previous package](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.5/dsh-group-mode-0.3.5.tgz) · [Previous instructions](https://github.com/Carvyo/dsh-group-mode/blob/v0.3.5/README.en.md) |
 
-1. If you already have the candidate `.tgz`, skip to step 2. Otherwise [download the source ZIP](https://github.com/Carvyo/dsh-group-mode/archive/refs/heads/main.zip), extract it and run the following command in the directory containing `package.json`. No dependency installation or build is required. The ZIP itself is not the plugin package.
+1. If you already have the candidate `.tgz`, skip to step 2. Otherwise obtain the source for the desired version, check the version in `package.json` and run the following command in that directory. No dependency installation or build is required. The ZIP itself is not the plugin package.
 
    ```sh
    npm pack --ignore-scripts
    ```
 
-2. Wait for active tasks, chats and background jobs to finish. In **Plugins → Add plugin → Install third-party plugin**, enter the absolute local path to `dsh-group-mode-0.3.7-rc.16.tgz`. Upgrade `dsh-group-mode` in place. Do not install it alongside the differently named `@local/dsh-group-mode`.
+2. Wait for active tasks, chats and background jobs to finish. In **Plugins → Add plugin → Install third-party plugin**, enter the absolute local path to `dsh-group-mode-0.3.7-rc.22.tgz`. Upgrade `dsh-group-mode` in place. Do not install it alongside the differently named `@local/dsh-group-mode`.
 3. Fully quit and restart DSH once. For a Web deployment, restart the host process. Reloading the page alone does not update running agents. Reopen your existing channel; there is no need to recreate members or history.
 
 If using [npm](https://www.npmjs.com/package/dsh-group-mode), check that the version you need is listed and matches your host. The default npm version can differ from this Git candidate. For the Web CLI, use `dsh plugin --profile web add <package@version-or-local-tarball-path>`.
+
+## Daylight, Nightfall and local pictures
+
+Open **Appearance** with the sliders in the channel header. The design follows the host by default. Choose Daylight, Nightfall or Classic, adjust message size and spacing, or hide illustrations. These preferences apply across groups in this browser.
+
+- With **Follow layout**, Daylight uses a right panel on wide screens in the conversation layout. Nightfall shows progress above the composer. Click a step for its original task, a result for its source or a turn to find it in the current round. Manual placement is saved per channel. Existing layout, palette and background options remain available in channel settings.
+- Press **Ctrl+K** or **⌘K** to find channels, members and messages in the current mode. Work also searches active task titles. Enter opens the first match. Escape clears the field. Quick find shows up to five tasks and eight messages. Use the Work search button for full filters.
+- Under **Appearance → Custom images**, select, paste or drop a picture. Daylight and Nightfall have separate sidebar and wallpaper slots. Portraits follow the member in that channel across themes. You can also change a portrait from the member menu. Use a supported PNG, JPEG, WebP, AVIF or GIF up to 20 MiB and 50 megapixels.
+- Under **Custom images → Portraits**, select a member and choose one of 20 illustrated AI characters. **Save locally** pins the portrait across model changes. Use **Use model** and save to resume automatic matching. The button says **Reset image** when a previous custom avatar takes priority or there is no match. Changing a portrait leaves the model, roles and permissions alone.
+- Daylight and Nightfall use the model name recorded on the channel member. A known provider can supply a fallback for a default model. An unknown name falls back to initials. Existing local colors, glyphs and images take priority. Reordering members preserves their choices. Turn **Match avatars to models** off in Appearance to disable automatic matching. The 20 unofficial portraits were individually redrawn using character art from the [AI Gijinka gallery](https://genderswapai.com/zh-CN/ai-gijinka/gallery) as visual references. They work offline. Pinned characters follow artwork updates and keep their framing. Personal uploads stay unchanged.
+- Drag or use the arrow keys to reposition, hold Shift for larger steps, zoom or adjust opacity. Wallpaper opacity is capped at 24%. Use **Full preview**, return to editing and **Save locally**. Closing the editor discards unsaved changes. Resetting all pictures and saving brings back previous avatars and the shared wallpaper.
+- Pictures stay in this browser's IndexedDB for this site, workspace, channel and channel session. They are never attached to a message by the editor. Keep the originals. If storage is unavailable, **Apply once** lasts until reload. If another window saves first, reopen the editor before saving changes.
 
 ## Work, Seminar and Chat
 
@@ -76,9 +88,14 @@ Only the current lead has cross-turn management tools. Give explicit instruction
 
 ## Workload and recovery
 
-- The expanded header shows all current members, including idle ones. The avatar border reflects current context usage, not lifetime token consumption. Open **Member activity** to see active and queued tasks, remaining context and last delivery. Missing readings appear as **Unknown**, not zero.
+- The expanded header shows all current members, including idle ones. The ring around a member’s avatar shows current context usage clockwise from the top. An empty track means zero usage, a dashed outline means unknown, and a solid warning color means full. Hover or focus the member to see the numbers. Open **Member activity** to see active and queued tasks, remaining context and last delivery. Missing readings appear as **Unknown**, not zero.
 - The lead and plan coordinator can use member introductions, model information and workload to guide assignments. Keyword matches are hints, not capability tests. Recommendations do not override explicit mentions or reassign work automatically.
 - **Still thinking** is informational. For **Stopped without delivery**, inspect the member's chat and existing output before choosing **Check and resume**. If a notice never reached the inbox, resolve the cause and use **Resend task** on the original card. Conflicting evidence blocks recovery.
+- In a Work task, open **Show discussion turns** and choose **Resume discussion at this turn** on the last turn you cancelled. Completed turns are preserved. If you cancelled the entire designated-reply task, resume the parent first, then the pending turn or the reporting task. Start a new task if the parent has already closed.
+- Transferring an ordinary discussion moves the remaining turns and summary to the new organizer. Keep the original lead until a designated discussion starts and the designated reporter until delivery. The reporter must read and confirm any new parent requirements. Instructions given directly to the reporter are preserved. When both tasks change, the reporter receives the complete revised parent requirements and current reply instructions. Pending replies need fresh confirmation after an upgrade if the old receipt cannot establish full delivery.
+- If a reply was already published, wait for other subtasks to finish. Select **Close with existing reply** on the paused organizing task. If it says **Review existing reply**, compare the current instructions and the published answer before confirming. Closing preserves the answer without sending it again. Create a new task if you need additional work.
+- In automatic mode, unresolved blocked-task notices go to the new lead on a lead change. The new lead must read the current task before handing it over. Old notices expire. Switching to **Ask me** turns eligible unresolved notices into questions. Those questions wait for your answer even if you switch back.
+- Upgrading alone does not replay alerts already read by a former lead. If an older version missed a handoff, use the task card to transfer the work or check progress and retry. Legacy channels support retrying paused subtasks in the original delegation chain.
 - Pausing or cancelling cannot undo external actions. Before retrying, check whether the member already sent, committed or published something.
 
 ## Assign and track work
@@ -141,4 +158,10 @@ Open a [GitHub issue](https://github.com/Carvyo/dsh-group-mode/issues) with the 
 
 ## License
 
-[MIT](LICENSE).
+The plugin code uses the [MIT License](LICENSE). Carvyo used AI to redraw 20 unofficial portraits as square close-ups, adapting the framing and details and converting the results to 256 px WebP. The original creators retain their rights to the designs and artwork, including the characters visible in screenshots. The code license grants no rights to third-party art.
+
+- **DeepSeek** was designed by 上善无形. The portrait draws on [ZipZipPipe’s illustration](https://www.bilibili.com/opus/1233069202138464289) and [maid outfit turnaround](https://www.bilibili.com/opus/1238267551429951496). This adaptation uses [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Credit the creators, link the license, indicate changes, use it only for noncommercial purposes and share adaptations under the same license.
+- **Additional references** include artwork and community designs shared by ZipZipPipe in [set one](https://www.bilibili.com/opus/1233069202138464289), [set two](https://www.bilibili.com/opus/1236803362705375305), [costume sheets](https://www.bilibili.com/opus/1238267551429951496), [dragon character sheets](https://www.bilibili.com/opus/1238613841710940181), [Hunyuan](https://www.bilibili.com/opus/1242184338245681157) and [JEV](https://www.bilibili.com/opus/1253808555541135367). See the [AI Gijinka gallery](https://genderswapai.com/zh-CN/ai-gijinka/gallery) for individual versions.
+- **Doubao** draws on the [app icon](https://apps.apple.com/cn/app/id6459478672) and [Gender Swap AI’s character sheet](https://genderswapai.com/zh-CN/ai-gijinka/doubao).
+
+Terms for other characters vary by source. Check with the relevant rights holders before redistribution or commercial use.

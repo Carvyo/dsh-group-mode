@@ -4152,14 +4152,28 @@ window.__ModuleLoader__.load({
       return activeWorkspace ?? workspaceState.items[0]
     }
 
-    async function readChannel(ctx, sourceSessionId, id, expectedVersion) {
-      const path = `${CHANNEL_DIRECTORY}/${id}.json`
+    // ChannelStore writes to the local main directory. The Session authorizes
+    // the RPC; neither its execution host nor the JSON record selects the root.
+    function channelLocation(cwd, path) {
+      if (typeof cwd !== 'string' || !/^(?:[A-Za-z]:[\\/]|\/|\\\\)/u.test(cwd)) throw new Error('工作区主目录不可用')
+      if (path === '.') return { path: cwd }
+      const relative = normalizeReferencePath(path)
+      if (!relative) throw new Error('工作区相对路径无效')
+      return { path: referenceFullPath(cwd, relative) }
+    }
+
+    function canTryAnotherSession(result) {
+      return ['gateway/lookup-not-found', 'session/not-found', 'workspace-file/host-not-authorized',
+        'workspace-file/host-unavailable', 'workspace-file/outside-workspace'].includes(result.error.code)
+    }
+
+    async function readChannel(ctx, sourceSessionId, location, id, expectedVersion) {
       const parts = []
       let offset = 1
       let limit = 5000
       let version
       while (true) {
-        const response = await ctx.remote.workspaceFiles.read(sourceSessionId, path, { offset, limit }, AbortSignal.timeout(12000))
+        const response = await ctx.remote.workspaceFiles.read(sourceSessionId, location, { offset, limit }, AbortSignal.timeout(12000))
         if (!response.ok) {
           if (['workspace-file/too-large', 'gateway/bad-request'].includes(response.error.code) && limit > 1) {
             limit = Math.max(1, Math.floor(limit / 2))
@@ -4190,14 +4204,15 @@ window.__ModuleLoader__.load({
       return { channel, version }
     }
 
-    async function readWorkspaceText(ctx, sourceSessionId, path) {
+    async function readWorkspaceText(ctx, sourceSessionId, cwd, path) {
+      const location = channelLocation(cwd, path)
       const parts = []
       let offset = 1
       let limit = 5000
       let version
       while (true) {
         const response = await ctx.remote.workspaceFiles.read(
-          sourceSessionId, path, { offset, limit }, AbortSignal.timeout(12000),
+          sourceSessionId, location, { offset, limit }, AbortSignal.timeout(12000),
         )
         if (!response.ok) {
           if (['workspace-file/too-large', 'gateway/bad-request'].includes(response.error.code) && limit > 1) {
@@ -4223,14 +4238,15 @@ window.__ModuleLoader__.load({
 
     function useChannels(ctx, sessions, workspaceState, enabled = true) {
       const appState = useAppState()
-      const workspaceKey = `${workspaceState.state}:${workspaceState.phase}:${workspaceState.items.map(workspace => `${workspace.workspaceId}:${workspace.sessionIds.join(',')}`).join('|')}`
+      const workspaceKey = JSON.stringify([workspaceState.state, workspaceState.phase,
+        workspaceState.items.map(workspace => [workspace.workspaceId, workspace.path, workspace.sessionIds])])
       const [state, setState] = React.useState({ rows: [], loading: true, error: '' })
       const latestRows = React.useRef(new Map())
       const refreshGeneration = React.useRef(0)
 
       const workspaceSources = workspace => {
         const recorded = [...latestRows.current.values()]
-          .filter(row => row.workspaceId === workspace.workspaceId && workspace.sessionIds.includes(row.sourceSessionId))
+          .filter(row => row.workspaceId === workspace.workspaceId && row.workspacePath === workspace.path && workspace.sessionIds.includes(row.sourceSessionId))
           .map(row => row.sourceSessionId)
         const listed = workspace.sessionIds.filter(id => sessions.ids.includes(id))
         return [...new Set([...recorded, ...listed, ...workspace.sessionIds])]
@@ -4251,11 +4267,15 @@ window.__ModuleLoader__.load({
               if (!candidates.length) {
                 return { workspace, sourceSessionId: null, entries: [], error: '' }
               }
+              let location
+              try { location = channelLocation(workspace.path, CHANNEL_DIRECTORY) } catch (error) {
+                return { workspace, sourceSessionId: null, entries: [], error: errorText(error) }
+              }
               let lastFailure
               for (const sourceSessionId of candidates) {
                 const response = await ctx.remote.workspaceFiles.list(
                   sourceSessionId,
-                  CHANNEL_DIRECTORY,
+                  location,
                   AbortSignal.timeout(12000),
                 )
                 if (response.ok) {
@@ -4270,22 +4290,23 @@ window.__ModuleLoader__.load({
                 if (isMissingDirectory(response)) {
                   const rootResponse = await ctx.remote.workspaceFiles.list(
                     sourceSessionId,
-                    '.',
+                    channelLocation(workspace.path, '.'),
                     AbortSignal.timeout(12000),
                   )
                   if (rootResponse.ok) return { workspace, sourceSessionId, entries: [], error: '' }
                   lastFailure = rootResponse
-                  if (!['gateway/lookup-not-found', 'session/not-found', 'workspace-file/not-found'].includes(rootResponse.error.code)) break
+                  if (!isMissingDirectory(rootResponse) && !canTryAnotherSession(rootResponse)) break
                   continue
                 }
                 lastFailure = response
-                if (!['gateway/lookup-not-found', 'session/not-found'].includes(response.error.code)) break
+                if (!canTryAnotherSession(response)) break
               }
               return { workspace, sourceSessionId: null, entries: [], error: lastFailure ? remoteError(lastFailure).message : '' }
             }))
 
             const nextRows = await Promise.all(listed.flatMap(directory => {
-              const cachedRows = [...latestRows.current.values()].filter(row => row.workspaceId === directory.workspace.workspaceId)
+              const workspacePath = directory.workspace.path
+              const cachedRows = [...latestRows.current.values()].filter(row => row.workspaceId === directory.workspace.workspaceId && row.workspacePath === workspacePath)
               const entries = [...directory.entries]
               if (directory.truncated) {
                 for (const cached of cachedRows) {
@@ -4301,20 +4322,20 @@ window.__ModuleLoader__.load({
               return entries.map(async entry => {
                 const id = entry.name.replace(/\.json$/i, '')
                 const cacheKey = `${directory.workspace.workspaceId}/${id}`
-                const cached = latestRows.current.get(cacheKey)
+                const previous = latestRows.current.get(cacheKey)
+                const cached = previous?.workspacePath === workspacePath ? previous : undefined
                 try {
-                  const path = `${CHANNEL_DIRECTORY}/${entry.name}`
+                  const location = channelLocation(workspacePath, `${CHANNEL_DIRECTORY}/${entry.name}`)
                   const recordedAnchor = cached && directory.workspace.sessionIds.includes(cached.sourceSessionId)
                     ? cached.sourceSessionId
                     : undefined
                   const mappedAnchor = directory.workspace.sessionIds.find(sessionId =>
                     channelAnchorIds(id).some(anchorId => anchorId.toLowerCase() === sessionId.toLowerCase()))
                   let statSource = recordedAnchor || mappedAnchor || directory.sourceSessionId
-                  let statResponse = await ctx.remote.workspaceFiles.stat(statSource, path, AbortSignal.timeout(12000))
-                  if (!statResponse.ok && statSource !== directory.sourceSessionId
-                    && ['gateway/lookup-not-found', 'session/not-found'].includes(statResponse.error.code)) {
+                  let statResponse = await ctx.remote.workspaceFiles.stat(statSource, location, AbortSignal.timeout(12000))
+                  if (!statResponse.ok && statSource !== directory.sourceSessionId && canTryAnotherSession(statResponse)) {
                     statSource = directory.sourceSessionId
-                    statResponse = await ctx.remote.workspaceFiles.stat(statSource, path, AbortSignal.timeout(12000))
+                    statResponse = await ctx.remote.workspaceFiles.stat(statSource, location, AbortSignal.timeout(12000))
                   }
                   if (!statResponse.ok) throw remoteError(statResponse)
                   const version = statResponse.value.version
@@ -4322,7 +4343,7 @@ window.__ModuleLoader__.load({
                     && directory.workspace.sessionIds.includes(cached.channel?.sessionId)) {
                     return { ...cached, offline: false, error: directory.error || '' }
                   }
-                  const result = await readChannel(ctx, statSource, id, version)
+                  const result = await readChannel(ctx, statSource, location, id, version)
                   if (!directory.workspace.sessionIds.includes(result.channel.sessionId)) {
                     // An external session deletion may leave the JSON behind. Never
                     // reserve members from that snapshot; Host rechecks persistence.
@@ -4333,6 +4354,7 @@ window.__ModuleLoader__.load({
                     channel: result.channel,
                     version: result.version,
                     sourceSessionId: result.channel.sessionId,
+                    workspacePath,
                     workspaceId: directory.workspace.workspaceId,
                     workspaceName: directory.workspace.title || directory.workspace.path,
                     error: directory.error || '',
@@ -4343,6 +4365,7 @@ window.__ModuleLoader__.load({
                     id,
                     channel: directory.workspace.sessionIds.includes(cached?.channel?.sessionId) ? cached.channel : null,
                     sourceSessionId: cached?.sourceSessionId || directory.sourceSessionId,
+                    workspacePath,
                     workspaceId: directory.workspace.workspaceId,
                     workspaceName: directory.workspace.title || directory.workspace.path,
                     error: errorText(error),
@@ -4390,7 +4413,10 @@ window.__ModuleLoader__.load({
         return () => { alive = false; clearTimeout(timer) }
       }, [ctx, sessions.ids.join('|'), workspaceKey, appState.refreshToken, enabled])
 
-      return state
+      // Do not display a previous directory's records while reloading a moved workspace.
+      const rows = state.rows.filter(row => workspaceState.items.some(workspace =>
+        workspace.workspaceId === row.workspaceId && workspace.path === row.workspacePath))
+      return rows.length === state.rows.length ? state : { ...state, rows, readable: [] }
     }
 
     function confirmSessionOnly(label) {
@@ -6087,22 +6113,22 @@ window.__ModuleLoader__.load({
     }
 
     function DiscussionDetails(props) {
-      const { ctx, channel, discussion } = props
+      const { ctx, channel, discussion, cwd } = props
       const [state, setState] = React.useState({})
       const loadTurn = turn => {
         const key = turn.contentId ?? turn.taskId
         setState(current => ({ ...current, [key]: { loading: true } }))
-        if (!turn.contentId) {
+        if (!CHANNEL_ID.test(turn.contentId)) {
           setState(current => ({ ...current, [key]: { error: '该棒没有正文文件标识' } }))
           return
         }
-        readWorkspaceText(ctx, channel.sessionId, `.dsh-group/discussion-turns/${channel.id}/${turn.contentId}.txt`)
+        readWorkspaceText(ctx, channel.sessionId, cwd, `.dsh-group/discussion-turns/${channel.id}/${turn.contentId}.txt`)
           .then(body => setState(current => ({ ...current, [key]: { text: body } })))
           .catch(error => setState(current => ({ ...current, [key]: { error: errorText(error) } })))
       }
       React.useEffect(() => {
         for (const turn of discussion.turns ?? []) if (turn.status === 'completed') loadTurn(turn)
-      }, [ctx, channel.id, channel.sessionId, discussion.id, (discussion.turns ?? []).map(turn => turn.contentId ?? turn.taskId).join('|')])
+      }, [ctx, channel.id, channel.sessionId, cwd, discussion.id, (discussion.turns ?? []).map(turn => turn.contentId ?? turn.taskId).join('|')])
 
       const turns = discussion.turns ?? []
       return h('div', { className: 'gc-lineage' },
@@ -6238,7 +6264,7 @@ window.__ModuleLoader__.load({
           )),
           ) : h('p', { className: 'gc-small' }, emptyAttemptsText(channel, selected)),
           (channel.discussions ?? []).filter(item => item.taskId === selected.id).map(item => h(DiscussionDetails, {
-            key: item.id, ctx: props.ctx, channel, discussion: item,
+            key: item.id, ctx: props.ctx, channel, cwd: props.cwd, discussion: item,
           })),
           Array.isArray(selected.history) && selected.history.length ? h('div', { className: 'gc-lineage' },
             h('strong', { className: 'gc-small' }, `任务操作记录（${selected.history.length}）`),
@@ -6612,7 +6638,7 @@ window.__ModuleLoader__.load({
         ) : null,
         h(HandoffChain, { ctx, channel, task, onOpenTask, onJump }),
         (channel.discussions ?? []).filter(item => item.taskId === task.id).map(item => h(DiscussionDetails, {
-          key: item.id, ctx, channel, discussion: item, controls: props,
+          key: item.id, ctx, channel, cwd, discussion: item, controls: props,
         })),
         h('div', { className: 'gc-task-actions' },
           h(TaskCommands, { ...props, unresolved }),
@@ -6913,7 +6939,7 @@ window.__ModuleLoader__.load({
           }, (showEnded ? '收起已结束子任务 ' : '已结束子任务 ') + ended.length) : null,
           showEnded ? ended.map(branch) : null,
         ) : null,
-        treeUi.turnsOpen[task.id] && discussion && !details ? h(DiscussionDetails, { ctx, channel, discussion, controls: detailProps }) : null,
+        treeUi.turnsOpen[task.id] && discussion && !details ? h(DiscussionDetails, { ctx, channel, cwd: detailProps.cwd, discussion, controls: detailProps }) : null,
         !archived && stoppedAttempt(task) ? h('div', { className: 'gc-watch gc-small', role: 'status' },
           h('strong', null, textFor(ctx, 'watch.label')), textFor(ctx, 'watch.reason', stoppedAttempt(task))) : null,
         !archived ? h(TaskAnswer, { ...detailProps, task }) : null,
@@ -7497,8 +7523,9 @@ window.__ModuleLoader__.load({
           onClick: () => { setSelectedTask(selected.task); setOpen(true) },
         }, `频道任务来源 · ${available.length}`) : null,
         open && selected ? h(TaskReceiptDialog, {
-        ctx: props.ctx,
-        channel: selected.row.channel,
+          ctx: props.ctx,
+          channel: selected.row.channel,
+          cwd: selected.row.workspacePath,
           task: selected.task,
           availableTasks: newest.filter(value => value.row.id === selected.row.id),
           onSelectTask: setSelectedTask,
@@ -7774,7 +7801,7 @@ window.__ModuleLoader__.load({
       const report = {
         // targetDSH is the exact host version this build was verified against,
         // while engines.dsh may accept a wider range.
-        format: 'dsh-group-diagnostics/1', plugin: '0.3.7-rc.22', targetDSH: '0.4.0-alpha.1',
+        format: 'dsh-group-diagnostics/1', plugin: '0.3.7-rc.23', targetDSH: '0.4.0-rc.1',
         record: channel ? readWarning ? 'cached' : 'available' : listFailure ? 'list' : missing ? 'missing' : 'unreadable',
         workspace: listFailure ? 'unknown' : workspace ? 'mapped' : 'unmapped',
         entry: listFailure ? 'unknown' : archived ? 'archived' : 'active',
@@ -9570,7 +9597,8 @@ window.__ModuleLoader__.load({
     }
 
     function referenceAddress(sessionId, path) {
-      const encoded = path.split('/').map(segment => encodeURIComponent(segment)).join('/')
+      const encoded = path.replaceAll('\\', '/').split('/').map(segment =>
+        /^[A-Za-z]:$/u.test(segment) ? segment : encodeURIComponent(segment)).join('/')
       return `dsh-resource://file/session/${encodeURIComponent(sessionId)}/${encoded}`
     }
 
@@ -9771,17 +9799,18 @@ window.__ModuleLoader__.load({
         const image = /\.(?:png|jpe?g|gif|webp|svg)$/iu.test(path)
         const load = async () => {
           try {
+            const location = channelLocation(cwd, path)
             if (image) {
-              const bytes = await ctx.remote.workspaceFiles.readBytes(channel.sessionId, path, {}, controller.signal)
+              const bytes = await ctx.remote.workspaceFiles.readBytes(channel.sessionId, location, {}, controller.signal)
               if (!bytes.ok) throw remoteError(bytes)
               if (!alive) return
               const blob = new Blob([bytes.value.data], { type: /svg$/iu.test(path) ? 'image/svg+xml' : 'application/octet-stream' })
               setState({ loading: false, text: '', image: URL.createObjectURL(blob), error: '', truncated: false })
               return
             }
-            let response = await ctx.remote.workspaceFiles.read(channel.sessionId, path, { offset: 1, limit: 5000 }, controller.signal)
+            let response = await ctx.remote.workspaceFiles.read(channel.sessionId, location, { offset: 1, limit: 5000 }, controller.signal)
             if (!response.ok && ['workspace-file/too-large', 'gateway/bad-request'].includes(response.error.code)) {
-              response = await ctx.remote.workspaceFiles.read(channel.sessionId, path, { offset: 1, limit: 500 }, controller.signal)
+              response = await ctx.remote.workspaceFiles.read(channel.sessionId, location, { offset: 1, limit: 500 }, controller.signal)
             }
             if (!response.ok) throw remoteError(response)
             if (!alive) return
@@ -9794,7 +9823,7 @@ window.__ModuleLoader__.load({
         }
         void load()
         return () => { alive = false; controller.abort() }
-      }, [ctx, channel.sessionId, path])
+      }, [ctx, channel.sessionId, cwd, path])
       React.useEffect(() => () => { if (state.image) URL.revokeObjectURL(state.image) }, [state.image])
       return modal(h('div', {
         className: 'gc-modal-backdrop',
@@ -9817,9 +9846,9 @@ window.__ModuleLoader__.load({
       )))
     }
 
-    async function referenceStatus(ctx, sessionId, path) {
+    async function referenceStatus(ctx, sessionId, cwd, path) {
       try {
-        const response = await ctx.remote.workspaceFiles.stat(sessionId, path, AbortSignal.timeout(10000))
+        const response = await ctx.remote.workspaceFiles.stat(sessionId, channelLocation(cwd, path), AbortSignal.timeout(10000))
         if (!response.ok) return { status: 'missing', error: `${response.error.code}: ${response.error.message}` }
         return { status: 'ok' }
       } catch (reason) {
@@ -9859,9 +9888,10 @@ window.__ModuleLoader__.load({
         const load = async () => {
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
           try {
-            const stat = await ctx.remote.workspaceFiles.stat(sessionId, path, signal)
+            const location = channelLocation(cwd, path)
+            const stat = await ctx.remote.workspaceFiles.stat(sessionId, location, signal)
             if (!stat.ok || !visibleWorkspaceImage(cwd, channelId, stat.value.absolutePath)) return
-            const bytes = await ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, signal)
+            const bytes = await ctx.remote.workspaceFiles.readBytes(sessionId, location, {}, signal)
             if (!bytes.ok || signal.aborted || !visibleWorkspaceImage(cwd, channelId, bytes.value.absolutePath)) return
             url = URL.createObjectURL(new Blob([bytes.value.data], { type: mediaType }))
             setPreview(url)
@@ -10771,7 +10801,7 @@ window.__ModuleLoader__.load({
       }, [scene.preview])
       const broadcastSupported = channel?.rulesVersion === 3
       const allMembers = broadcastSupported && appState.broadcastChannels.has(channel?.id)
-      const cwd = channel ? sessions.byId[channel.sessionId]?.cwd : undefined
+      const cwd = row?.workspacePath
       const picks = draftKey ? filePicks[draftKey] ?? [] : []
       const uploads = draftKey ? uploadsByChannel[draftKey] ?? [] : []
       const taskTree = React.useMemo(() => buildTaskTree(channel), [channel])
@@ -11282,7 +11312,7 @@ window.__ModuleLoader__.load({
         setError('')
         setPicks(draftKey, current => current.length >= 24 || current.some(file => file.path === normalized)
           ? current : [...current, { path: normalized, status: 'checking' }])
-        const checked = await referenceStatus(props.ctx, sessionId, normalized)
+        const checked = await referenceStatus(props.ctx, sessionId, cwd, normalized)
         setPicks(draftKey, current => current.map(file => file.path === normalized
           ? { ...file, status: checked.status, error: checked.error ?? '' }
           : file))
@@ -11297,7 +11327,7 @@ window.__ModuleLoader__.load({
 
       const openFile = async path => {
         if (!channel) return { ok: false, error: textFor(props.ctx, 'file.noSession') }
-        const checked = await referenceStatus(props.ctx, channel.sessionId, path)
+        const checked = await referenceStatus(props.ctx, channel.sessionId, cwd, path)
         if (checked.status !== 'ok') {
           setPicks(draftKey, current => current.map(file => file.path === path
             ? { ...file, status: 'missing', error: checked.error ?? '' }
@@ -11305,7 +11335,7 @@ window.__ModuleLoader__.load({
           return { ok: false, error: textFor(props.ctx, 'file.missing') }
         }
         try {
-          if (sidebar.open('file', path)) {
+          if (sidebar.open('file', channelLocation(cwd, path).path)) {
             setHistoryOpen(false)
             return { ok: true }
           }
@@ -11341,7 +11371,7 @@ window.__ModuleLoader__.load({
         }, async () => {
           // Check again while the composer is locked in case a file has moved or disappeared.
           const checks = await Promise.all(files.map(async path =>
-            [path, await referenceStatus(props.ctx, channel.sessionId, path)]))
+            [path, await referenceStatus(props.ctx, channel.sessionId, cwd, path)]))
           const missing = new Map(checks.filter(([, result]) => result.status !== 'ok'))
           if (!missing.size) return
           setPicks(draftKey, current => current.map(file =>
@@ -11975,7 +12005,7 @@ window.__ModuleLoader__.load({
     function ChannelRoot() { return null }
 
     return {
-      inject: ['slots', 'sessions', 'uiSession.sessionStatus', 'workspaces', 'remote', 'remote.agentPresets', 'remote.models', 'remote.session', 'remote.commands', 'remote.workspaceFiles', 'remote.fileReferences', 'remote.permissionPresets', 'fileUpload', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace', 'layout', 'locale', 'contextMenus'],
+      inject: ['slots', 'sessions', 'uiSession:sessionStatus', 'workspaces', 'remote', 'remote:agentPresets', 'remote:models', 'remote:session', 'remote:commands', 'remote:workspaceFiles', 'remote:fileReferences', 'remote:permissionPresets', 'fileUpload', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace', 'layout', 'locale', 'contextMenus'],
       apply(ctx) {
         ctx.effect(() => {
           if (typeof document === 'undefined') return

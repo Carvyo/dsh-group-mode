@@ -1577,6 +1577,7 @@ export class GroupModeService extends Service {
     this.turns = new Map()
     this.notices = new Map()
     this.running = new Map()
+    this.stoppedSenders = new WeakSet()
     this.identities = new Map()
     this.routes = new Map()
     this.linkingSessions = new Map()
@@ -1593,6 +1594,7 @@ export class GroupModeService extends Service {
   async [Service.init]() {
     const ctx = this.ctx
     this.agents = ctx.agents
+    this.forkHandles = new Map()
     this.sessions = ctx.sessions
     this.sessionController = ctx.sessionController
     this.agentPresets = ctx.agentPresets
@@ -1774,19 +1776,39 @@ export class GroupModeService extends Service {
       this.wakeForks(agent.id)
     }, { global: true })
     ctx.on('agent/disposed', ({ agent }) => {
+      if (this.forkHandles.get(agent.id)?.agent === agent) this.forkHandles.delete(agent.id)
       const identity = this.identities.get(agent.id)
       if (identity?.agent === agent) this.identities.delete(agent.id)
       const entry = this.turns.get(agent.id)
       if (entry?.agent === agent) this.end(entry, 'disposed')
       queueMicrotask(() => this.wakeForks(agent.id))
     }, { global: true })
-    // Disposing an agent is not deletion. Recheck the durable session and its
-    // workspace membership before retiring the old channel's cached leases.
-    ctx.on('api-session/removed', sid => {
-      const route = this.routes.get(sid)
-      if (route && !route.memberId) this.runDetached(() => this.releaseDeletedAnchor(route))
-      if (route?.memberId) this.runDetached(() => this.reconcileDeletedMembers(route.cwd, route.channelId, route.anchorId, sid))
+    // Only createFromData forks are owned here. Never dispose a controller's
+    // Agent or retire a member on archive / failed deletion.
+    ctx.on('workspace/session-stop', async ({ sessionIds }) => {
+      const ids = new Set(sessionIds)
+      this.lounge.stopSessions(ids)
+      for (const [sid, route] of this.routes) {
+        if (!route.memberId || !ids.has(sid) && !ids.has(route.anchorId)) continue
+        const sender = this.running.get(`send:${sid}`)
+        if (sender) this.stoppedSenders.add(sender)
+      }
+      await Promise.all([...ids].map(sid => this.forkHandles.get(sid)?.dispose()))
     }, { global: true })
+    // Normal (non-forced) archive does not send a stop request. A lounge
+    // stream is not an Agent turn, so it may still be active in that case.
+    ctx.on('workspace/session-archived', ({ sessionId }) => {
+      this.lounge.stopSessions(new Set([sessionId]))
+    }, { global: true })
+    // Both notifications use the same durable absence checks, including
+    // when the native registry announces only a subset of a deletion.
+    const removed = sid => {
+      const route = this.routes.get(sid)
+      if (route && !route.memberId) return this.runDetached(() => this.releaseDeletedAnchor(route))
+      if (route?.memberId) return this.runDetached(() => this.reconcileDeletedMembers(route.cwd, route.channelId, route.anchorId, sid))
+    }
+    ctx.on('api-session/removed', removed, { global: true })
+    ctx.on('workspace/session-deleted', ({ sessionIds }) => Promise.all(sessionIds.map(removed)), { global: true })
     ctx.effect(() => async () => {
       this.closed = true
       this.lounge.close()
@@ -1797,6 +1819,7 @@ export class GroupModeService extends Service {
       this.notices.clear()
       this.pendingForks.clear()
       await Promise.allSettled(this.running.values())
+      await Promise.allSettled([...this.forkHandles.values()].map(handle => handle.dispose()))
       await Promise.allSettled(this.store.writes.values())
     })
     // 成员头像上下文环:周期刷新每个成员的瞬时上下文占用(DSH 原生口径)。
@@ -2054,11 +2077,12 @@ export class GroupModeService extends Service {
   liveMemberRoute(sessionId, channelId, memberId) {
     const route = this.routes.get(sessionId)
     if (!route || route.removed || route.channelId !== channelId || route.memberId !== memberId) return false
-    if (!route.linked) return true
+    if (this.stoppedSenders.has(this.running.get(`send:${sessionId}`))) return false
     const archived = this.workspaceRegistry.archivedSessionIds
+    if (archived.includes(sessionId) || archived.includes(route.anchorId)) return false
+    if (!route.linked) return true
     const owners = this.workspaceRegistry.list().filter(workspace => workspace.sessionIds.includes(sessionId))
-    return !archived.includes(sessionId) && !archived.includes(route.anchorId)
-      && owners.length === 1 && this.directoryOf(owners[0]) === route.cwd && owners[0].sessionIds.includes(route.anchorId)
+    return owners.length === 1 && this.directoryOf(owners[0]) === route.cwd && owners[0].sessionIds.includes(route.anchorId)
   }
 
   async flush(session) {
@@ -2233,6 +2257,7 @@ export class GroupModeService extends Service {
     }
     // The target workspace, not a root/remote host inherited from the source.
     appendSeed('workspace-root/change', { cwd: this.directoryOf(workspace) })
+    appendSeed('environment/change', { id: workspace.defaultEnvironmentId })
     appendSeed('agent-preset/selected', { agentPreset: cut.preset })
     if (cut.selection?.provider && cut.selection.model) appendSeed('model/selection', cut.selection)
     const channelHistory = cut.channelHistory && events.some(event => event.type === 'system/message')
@@ -2251,13 +2276,15 @@ export class GroupModeService extends Service {
       seed, inheritedEventCount: cut.eventCount,
       parentSource: { sessionId: fork.sourceSessionId, endSeq: cut.eventCount },
     })
-    return (await this.agents.createFromData(data, {
+    const handle = await this.agents.createFromData(data, {
       agentOptions: cut.selection,
       setup: async agentCtx => {
         installModelSelection(agentCtx)
         await this.agentPresets.mount(agentCtx, cut.preset)
       },
-    })).agent
+    })
+    this.forkHandles.set(handle.agent.id, handle)
+    return handle.agent
   }
 
   async finishMemberFork(cwd, id, fork) {
@@ -4018,8 +4045,28 @@ export class GroupModeService extends Service {
     const continuous = channel.rulesVersion === continuousRulesVersion
     if (continuous && !this.readyChannels.has(channel.sessionId)) return
     for (const member of activeMembers(channel)) {
-      if (!member.ready || (memberId && member.id !== memberId) || (member.linked && !this.liveMemberRoute(member.sessionId, channel.id, member.id))) continue
+      if (!member.ready || (memberId && member.id !== memberId)) continue
       const queued = channel.tasks.some(t => t.memberId === member.id && t.status === 'queued')
+      if (!this.liveMemberRoute(member.sessionId, channel.id, member.id)) {
+        // An archived member cannot receive a notice. Pause unsent work without
+        // opening the session, inventing a receipt or treating a stop as deletion.
+        if (queued && this.workspaceRegistry.archivedSessionIds.includes(member.sessionId)) {
+          this.runDetached(() => this.store.update(cwd, channel.id, state => {
+            if (this.closed || state.sessionId !== channel.sessionId || !this.workspaceRegistry.archivedSessionIds.includes(member.sessionId)
+              || !activeMembers(state).some(m => m.id === member.id && m.sessionId === member.sessionId)) return false
+            let changed = false
+            for (const row of state.tasks) {
+              if (row.memberId !== member.id || row.status !== 'queued' || structuralTask(row)) continue
+              row.status = 'paused'
+              row.error = '成员会话已归档，取消归档后可重发任务。'
+              recordTaskAction(row, 'pause', row.error, 'system')
+              changed = true
+            }
+            return changed
+          }))
+        }
+        continue
+      }
       const pendingContext = channel.pendingMemberMessages?.some(item => item.memberId === member.id)
         || continuous && channel.pendingDiscussionContexts.some(item => item.memberId === member.id)
       const pendingLeaderNotice = member.id === channel.leaderId && channel.leaderNotices?.some(item => ['queued', 'delivering'].includes(item.status))
@@ -4032,13 +4079,14 @@ export class GroupModeService extends Service {
       // A post may commit just as the previous sender drains. Check the new
       // generation after that sender releases its slot.
       if (current) this.runDetached(() => current.then(() => this.store.read(cwd, channel.id))
-        .then(state => this.schedule(cwd, state, member.id)))
+        .then(state => { if (!this.stoppedSenders.has(current)) this.schedule(cwd, state, member.id) }))
       else this.runDetached(() => this.once(key, async () => {
-        if (this.closed) return
+        const active = () => !this.closed && this.liveMemberRoute(member.sessionId, channel.id, member.id)
+        if (!active()) return
         await this.syncMemberContexts(cwd, channel.id, member)
-        if (handoffs) await this.openFirstHandoffTurn(cwd, channel.id, member)
-        if (member.id === channel.leaderId) while (!this.closed && await this.deliverLeaderNotices(cwd, channel.id, member)) { /* 按创建顺序唤醒组长 */ }
-        while (!this.closed && await this.deliver(cwd, channel.id, member, continuous)) { /* 按频道任务顺序投递 */ }
+        if (handoffs && active()) await this.openFirstHandoffTurn(cwd, channel.id, member)
+        if (member.id === channel.leaderId) while (active() && await this.deliverLeaderNotices(cwd, channel.id, member)) { /* 按创建顺序唤醒组长 */ }
+        while (active() && await this.deliver(cwd, channel.id, member, continuous)) { /* 按频道任务顺序投递 */ }
       }))
     }
   }
@@ -4229,6 +4277,7 @@ export class GroupModeService extends Service {
     })
     if (!ref) return false
     try {
+      if (!this.liveMemberRoute(member.sessionId, channelId, member.id)) throw new Error('成员会话已改变或归档，暂停本次投递')
       const agent = await this.resolve(member.sessionId)
       await this.adopt(agent)
       await this.store.update(cwd, channelId, async channel => {

@@ -166,6 +166,27 @@ export class Lounge {
     this.live.delete(anchorId)
   }
 
+  // Host stop requests cover both archive and deletion. Abort immediately;
+  // persist only this generation, outside the workspace registry's write queue.
+  stopSessions(ids) {
+    for (const [anchor, job] of this.live) {
+      if (!ids.has(anchor) && !job.participants.some(sid => ids.has(sid))) continue
+      this.cancel(anchor)
+      this.service.runDetached(async () => {
+        try {
+          await this.service.store.update(job.cwd, job.channelId, channel => {
+            const round = channel.lounges?.[job.mode]?.round
+            if (channel.sessionId !== anchor || round?.status !== 'running' || round.runId !== job.runId) return false
+            stop(round, 'paused', '相关会话已停止，未自动续聊。')
+          })
+        } catch (error) {
+          // Disbanding a group archives its anchor while renaming this file.
+          if (error.code !== 'ENOENT') throw error
+        }
+      })
+    }
+  }
+
   close() { for (const key of this.live.keys()) this.cancel(key) }
 
   people(channel, cwd) {
@@ -273,7 +294,7 @@ export class Lounge {
 
   start(cwd, channelId, anchor, mode, runId) {
     const svc = this.service, controller = new AbortController()
-    const job = { mode, runId, controller }
+    const job = { cwd, channelId, mode, runId, controller, participants: [] }
     this.live.set(anchor, job)
     const current = channel => !svc.closed && !controller.signal.aborted && this.live.get(anchor) === job
       && channel.sessionId === anchor && channel.lounges?.[mode]?.round?.runId === runId
@@ -292,6 +313,7 @@ export class Lounge {
             if (!Number.isInteger(round.used) || !Number.isInteger(round.limit) || round.used < 0 || round.used >= round.limit || round.limit > 10) return stop(round, 'done')
             const people = this.people(channel, cwd)
             if (!people.length || !round.signature || rosterSignature(svc, people) !== round.signature) return stop(round, 'paused', drift)
+            job.participants = people.map(m => m.sessionId)
             const summary = mode === 'seminar' && (round.summarizing || round.used === round.limit - 1)
             const member = summary ? people[0] : people.find(m => m.id === round.next) ?? people[round.used % people.length]
             const ids = people.map(m => m.id)

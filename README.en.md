@@ -4,7 +4,7 @@
 
 Bring several DeepSeek Harness (DSH) sessions into one channel. Give the lead a goal to break down, or assign a task directly to a member. Members work in their own sessions. The channel keeps the request, discussion, handoffs and results together.
 
-**Current source: `0.3.7-rc.22` · Works with DSH `0.4.0-alpha.1` (`^0.4.0-alpha.1`)** · [Changelog (Chinese)](./CHANGELOG.md) · [Code license and artwork credits](#license)
+**Current source: `0.3.7-rc.23` · Works with DSH `0.4.0-rc.1` (`^0.4.0-rc.1`)** · [Changelog (Chinese)](./CHANGELOG.md) · [Code license and artwork credits](#license)
 
 **Keep talking while work is in progress.** Ask the lead for a private status update or discuss an open task in the channel. Once you decide what to change, update the original task. Its history shows when the change was saved, received and confirmed.
 
@@ -12,11 +12,12 @@ Bring several DeepSeek Harness (DSH) sessions into one channel. Give the lead a 
 
 ## Installation and upgrades
 
-Check your **DSH version** first. The plugin and DSH use different version numbers. The manifest pins the host version because tool registration, session events and inbox behavior affect delivery.
+Check your **DSH version** first. The plugin and DSH use different version numbers. An older plugin can load on the new host but fail to list channels. Keep your existing channels and upgrade the plugin in place.
 
 | DSH host | Group Mode | Where to get it |
 | --- | --- | --- |
-| `0.4.0-alpha.1` | `0.3.7-rc.22` candidate | [Download the rc.22 package](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.7-rc.22/dsh-group-mode-0.3.7-rc.22.tgz) or pack the source as described below. |
+| `0.4.0-rc.1` | `0.3.7-rc.23` candidate | [Download the rc.23 package](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.7-rc.23/dsh-group-mode-0.3.7-rc.23.tgz) or pack the source as described below. |
+| `0.4.0-alpha.1` | `0.3.7-rc.22` candidate | [Download the rc.22 package](https://github.com/Carvyo/dsh-group-mode/releases/download/v0.3.7-rc.22/dsh-group-mode-0.3.7-rc.22.tgz). |
 | `0.3.0-rc.4` | `0.3.7-rc.15` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/3c16ccbe3bea9a166911b640e006e65a182f4b94). |
 | `0.3.0-rc.2` | `0.3.7-rc.3` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/118b25c491ca6e5b9f5bf81914cdaa46b694c50b). |
 | `0.3.0-rc.1` | `0.3.7-rc.2` candidate | Keep the previous candidate or pack [that source](https://github.com/Carvyo/dsh-group-mode/tree/48736b8fa70e2eaa34ec2f0616c2caf7229eb280). |
@@ -28,7 +29,7 @@ Check your **DSH version** first. The plugin and DSH use different version numbe
    npm pack --ignore-scripts
    ```
 
-2. Wait for active tasks, chats and background jobs to finish. In **Plugins → Add plugin → Install third-party plugin**, enter the absolute local path to `dsh-group-mode-0.3.7-rc.22.tgz`. Upgrade `dsh-group-mode` in place. Do not install it alongside the differently named `@local/dsh-group-mode`.
+2. Pause or end any discussion and wait for active tasks, chats and background jobs to finish. In **Plugins → Add plugin → Install third-party plugin**, enter the absolute local path to `dsh-group-mode-0.3.7-rc.23.tgz`. Upgrade `dsh-group-mode` in place. Do not install it alongside the differently named `@local/dsh-group-mode`.
 3. Fully quit and restart DSH once. For a Web deployment, restart the host process. Reloading the page alone does not update running agents. Reopen your existing channel; there is no need to recreate members or history.
 
 If using [npm](https://www.npmjs.com/package/dsh-group-mode), check that the version you need is listed and matches your host. The default npm version can differ from this Git candidate. For the Web CLI, use `dsh plugin --profile web add <package@version-or-local-tarball-path>`.
@@ -68,7 +69,9 @@ The compact roster prefers the standard assistant and shows required model or so
 - **Start with history:** link an eligible session in the channel’s workspace to continue in the original conversation. Fork to explore another approach in a separate conversation. A fork copies conversation history, not workspace files.
 - **Keep access separate:** the role controls tool behavior, the model produces the answer, and permissions govern allowed actions. Choose read-only permissions for a reviewer who should not edit files. The lead is a separate choice.
 
-DSH `0.4.0-alpha.1`'s built-in Chat preset allows only web search and fetch and cannot call channel tools, so it is not offered as a member role. Remove an existing `chat` member and add it under another role; its original session is kept.
+DSH's built-in Chat preset cannot call channel tools, so it is not offered as a member role. Remove an existing `chat` member and add it under another role; its original session is kept.
+
+Channel files stay in the main directory of the local workspace's default environment. A cross-workspace fork uses the destination workspace's directory and environment. Joining with an existing session leaves its environment unchanged. New sessions follow the host's Agent Team defaults; its task board is separate from channel tasks.
 
 ## Discuss a task or change the requirements?
 
@@ -125,6 +128,7 @@ Only the current lead has cross-turn management tools. Give explicit instruction
 - **Replace member.** From the member menu or roster, create a new session, link one or make an immediate copy. The original member leaves only once the new session is ready. Chats and historical task ownership stay intact; introductions are not transferred. Wait for the member to be idle and finish related tasks and discussions first. Replacing the lead requires all tasks to be closed and transfers leadership automatically.
 - **Missing source channel record.** Confirm a session-only fork to copy the existing conversation without appending the old channel's public messages. Alternatively, cancel and restore the record before retrying. Deferred forks offer this choice under Settings and members.
 - **Members still claimed.** Once the old channel session is permanently deleted, link its idle members again without deleting workspace files. If only the directory is missing, open the old channel and restore the backup or confirm archiving the broken entry. All channels in a workspace share `.dsh-group`.
+- **Session still in use.** DSH `0.4.0-rc.1` can hold a write lock on a regular session. A failed deletion does not mark that member as missing. Stop related work and retry once the host releases the session. Do not delete session or channel files by hand.
 - **Channel menu.** Right-click a channel, click **⋯** or focus its name and press Shift+F10 to rename it, add members, open settings or disband the group. Renaming preserves history, tasks and linked, forked or customized member titles.
 - **Remove a channel.** Finish or cancel open tasks and pending forks, then wait for idle members. Choose **Disband group (remove channel)** in the menu or settings and confirm the name and workspace. Only the channel entry is archived. Member chats remain available and can join other channels. The record stays at `.dsh-group/channels/<id>.json.removed`; attachments and discussion files are unchanged. Removal cannot be undone in the plugin, even by unarchiving the entry.
 - **Channel appearance.** Expand the appearance panel to change the conversation layout, task panel position, colors and background, or composer height. Drag to adjust the message width.
@@ -140,7 +144,7 @@ Create a group with members named **Docs**, **QA**, and **Lead**, then send this
 
 Members can read their own introduction when claiming a task. The lead and the member confirming a plan can also see the team’s introductions, models, reasoning levels, and context windows in tokens.
 
-Available models and reasoning levels come from the current DSH model catalog. In DSH `0.4.0-alpha.1`, DeepSeek-V4.1-Flash offers `off`, `low`, `high` and `max`; you can choose a different level for each member.
+Available models and reasoning levels come from the current DSH model catalog. For example, members using DeepSeek-V4.1-Flash can choose `off`, `low`, `high` or `max` when offered by the current connection.
 
 ## Data and permissions
 
